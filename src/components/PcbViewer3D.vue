@@ -50,11 +50,13 @@
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { computeBoardBounds, buildBoardGroup, buildComponentMesh } from '../three/pcbBuilder.js';
 import { getComponentPolarityInfo } from '../utils/polarityHelper.js';
 
 const props = defineProps({
   pcbData: { type: Object, required: true },
+  modelUrl: { type: String, default: '' },
   selectedId: { type: String, default: null },
   highlightedIds: { type: Array, default: () => [] },
   solderedIds: { type: Array, default: () => [] },
@@ -108,10 +110,18 @@ function resetCamera() {
   };
 }
 
+function getGroupCenter(grp) {
+  const box = new THREE.Box3().setFromObject(grp);
+  if (!box.isEmpty()) {
+    return box.getCenter(new THREE.Vector3());
+  }
+  return grp.position.clone();
+}
+
 function focusOnComponent(id) {
   const grp = compGroups.get(id);
   if (!grp || !autoFocus.value) return;
-  const pos = grp.position.clone();
+  const pos = getGroupCenter(grp);
   const isBottom = pos.y < -0.5;
   const offset = new THREE.Vector3(0, isBottom ? -20 : 20, 18);
   targetLerp = {
@@ -176,8 +186,9 @@ function updateVisualStates() {
     const selGrp = props.selectedId ? compGroups.get(props.selectedId) : null;
     if (selGrp) {
       selectionRing.visible = true;
-      const isBottom = selGrp.position.y < -0.5;
-      selectionRing.position.set(selGrp.position.x, isBottom ? -1.72 : 0.12, selGrp.position.z);
+      const pos = getGroupCenter(selGrp);
+      const isBottom = pos.y < -0.5;
+      selectionRing.position.set(pos.x, isBottom ? -1.72 : 0.12, pos.z);
     } else {
       selectionRing.visible = false;
     }
@@ -261,12 +272,100 @@ function initScene() {
   traceMatRef = traceTopMat;
   scene.add(boardGroup);
 
-  // Build Components
+  // Build Components (prefer real EDA-exported GLB model, fallback to procedural meshes)
+  const compsByDesignator = new Map();
   for (const comp of props.pcbData.components || []) {
     compMap.set(comp.id, comp);
-    const meshGroup = buildComponentMesh(comp, bounds);
-    compGroups.set(comp.id, meshGroup);
-    scene.add(meshGroup);
+    if (comp.designator) {
+      const key = comp.designator.trim();
+      if (!compsByDesignator.has(key)) compsByDesignator.set(key, []);
+      compsByDesignator.get(key).push(comp);
+    }
+  }
+
+  const addProceduralFallback = (excludeSet = new Set()) => {
+    for (const comp of props.pcbData.components || []) {
+      if (excludeSet.has(comp.id)) continue;
+      const meshGroup = buildComponentMesh(comp, bounds);
+      compGroups.set(comp.id, meshGroup);
+      scene.add(meshGroup);
+    }
+  };
+
+  if (props.modelUrl) {
+    const loader = new GLTFLoader();
+    loader.load(
+      props.modelUrl,
+      (gltf) => {
+        if (!scene) return;
+        const root = gltf.scene;
+        root.rotation.x = -Math.PI / 2;
+        root.updateMatrixWorld(true);
+
+        const boardNode = root.getObjectByName('__BOARD__');
+        if (boardNode) {
+          const bBox = new THREE.Box3().setFromObject(boardNode);
+          const bCenter = bBox.getCenter(new THREE.Vector3());
+          root.position.set(-bCenter.x, -bBox.max.y, -bCenter.z);
+          boardNode.visible = false;
+        } else {
+          const rBox = new THREE.Box3().setFromObject(root);
+          const rCenter = rBox.getCenter(new THREE.Vector3());
+          root.position.set(-rCenter.x, 0, -rCenter.z);
+        }
+        root.updateMatrixWorld(true);
+        scene.add(root);
+
+        const matchedIds = new Set();
+        root.traverse((node) => {
+          if (!node.name || node.name === '__BOARD__' || node.name === 'PCB_Root') return;
+          const candidates = compsByDesignator.get(node.name.trim());
+          if (!candidates || candidates.length === 0) return;
+          const avail = candidates.filter((c) => !matchedIds.has(c.id));
+          if (avail.length === 0) return;
+
+          let comp = avail[0];
+          if (avail.length > 1) {
+            const nCenter = new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3());
+            let bestDist = Infinity;
+            for (const c of avail) {
+              const cx = (c.x - bounds.centerX) * 0.0254;
+              const cz = -(c.y - bounds.centerY) * 0.0254;
+              const d = Math.hypot(nCenter.x - cx, nCenter.z - cz);
+              if (d < bestDist) {
+                bestDist = d;
+                comp = c;
+              }
+            }
+          }
+
+          matchedIds.add(comp.id);
+          node.traverse((child) => {
+            if (child.isMesh) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+              child.userData.componentId = comp.id;
+              if (child.material) {
+                child.material = Array.isArray(child.material)
+                  ? child.material.map((m) => m.clone())
+                  : child.material.clone();
+              }
+            }
+          });
+          compGroups.set(comp.id, node);
+        });
+
+        addProceduralFallback(matchedIds);
+        updateVisualStates();
+      },
+      undefined,
+      () => {
+        addProceduralFallback();
+        updateVisualStates();
+      }
+    );
+  } else {
+    addProceduralFallback();
   }
 
   // Selection ring indicator

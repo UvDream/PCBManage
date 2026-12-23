@@ -144,6 +144,7 @@
       <PcbViewer3D
         :key="activeSchemeId"
         :pcb-data="pcbData"
+        :model-url="activeScheme?.modelUrl || ''"
         :selected-id="selectedComp?.id || null"
         :highlighted-ids="highlightedIds"
         :soldered-ids="solderedIds"

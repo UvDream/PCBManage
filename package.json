@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "sync-pcb": "node scripts/extract-pcb.mjs",
+    "convert-3d": "node scripts/step-to-glb.mjs",
     "tauri": "tauri dev"
   },
   "dependencies": {
@@ -18,8 +19,11 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
     "@tauri-apps/cli": "^2.13.1",
     "@vitejs/plugin-vue": "^5.2.1",
+    "occt-import-js": "^0.0.23",
     "vite": "^6.0.3"
   }
 }
