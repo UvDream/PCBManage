@@ -1,0 +1,295 @@
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use tauri::{Emitter, Manager};
+
+struct FlashState {
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+fn get_storage_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法获取应用数据目录: {}", e))?;
+    if !dir.exists() {
+        fs::create_dir_all(&dir).map_err(|e| format!("无法创建数据目录: {}", e))?;
+    }
+    Ok(dir.join("workbench_store.json"))
+}
+
+fn resolve_stc8prog_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let bundled = res_dir.join("bin").join("stc8prog");
+        if bundled.exists() {
+            return Ok(bundled);
+        }
+    }
+    let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("bin")
+        .join("stc8prog");
+    if dev_path.exists() {
+        return Ok(dev_path);
+    }
+    Err("未找到 stc8prog 烧录引擎，请确认 src-tauri/bin/stc8prog 存在".to_string())
+}
+
+#[tauri::command]
+fn load_store(app: tauri::AppHandle) -> Result<String, String> {
+    let path = get_storage_path(&app)?;
+    if !path.exists() {
+        return Ok("{}".to_string());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("读取本地数据失败: {}", e))
+}
+
+#[tauri::command]
+fn save_store(app: tauri::AppHandle, data: String) -> Result<(), String> {
+    let path = get_storage_path(&app)?;
+    fs::write(&path, data).map_err(|e| format!("保存本地数据失败: {}", e))
+}
+
+#[tauri::command]
+fn fetch_lcsc_detail(product_code: String) -> Result<String, String> {
+    let code = product_code.trim().to_uppercase();
+    if !code.starts_with('C') || !code[1..].chars().all(|c| c.is_ascii_digit()) {
+        return Err("无效的立创商品编号".to_string());
+    }
+    let url = format!(
+        "https://wmsc.lcsc.com/ftps/wm/product/detail?productCode={}",
+        code
+    );
+    let output = Command::new("curl")
+        .args(["-sS", "-m", "8", "-A", "Mozilla/5.0", &url])
+        .output()
+        .map_err(|e| format!("调用 curl 失败: {}", e))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    String::from_utf8(output.stdout).map_err(|e| format!("解析响应编码失败: {}", e))
+}
+
+#[tauri::command]
+fn search_lcsc_by_keyword(keyword: String) -> Result<String, String> {
+    let q = keyword.trim();
+    if q.is_empty() {
+        return Err("搜索关键词不能为空".to_string());
+    }
+    let encoded: String = q
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            b' ' => "+".to_string(),
+            _ => format!("%{:02X}", b),
+        })
+        .collect();
+    let url = format!("https://jlcsearch.tscircuit.com/api/search?q={}", encoded);
+    let output = Command::new("curl")
+        .args(["-sS", "-m", "8", "-A", "Mozilla/5.0", &url])
+        .output()
+        .map_err(|e| format!("调用 curl 失败: {}", e))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    String::from_utf8(output.stdout).map_err(|e| format!("解析响应编码失败: {}", e))
+}
+
+#[tauri::command]
+fn list_serial_ports() -> Result<Vec<String>, String> {
+    let mut ports: Vec<String> = Vec::new();
+    let entries = fs::read_dir("/dev").map_err(|e| format!("读取串口列表失败: {}", e))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("cu.") {
+            continue;
+        }
+        if name.contains("Bluetooth") || name.contains("debug-console") {
+            continue;
+        }
+        ports.push(format!("/dev/{}", name));
+    }
+    ports.sort_by(|a, b| {
+        let a_usb = a.contains("usb") || a.contains("wch") || a.contains("SLAB");
+        let b_usb = b.contains("usb") || b.contains("wch") || b.contains("SLAB");
+        b_usb.cmp(&a_usb).then_with(|| a.cmp(b))
+    });
+    Ok(ports)
+}
+
+#[tauri::command]
+fn cancel_stc_task(state: tauri::State<FlashState>) -> Result<(), String> {
+    let mut guard = state.child.lock().map_err(|e| e.to_string())?;
+    if let Some(mut child) = guard.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn run_stc_task(
+    app: tauri::AppHandle,
+    state: tauri::State<FlashState>,
+    port: String,
+    baud: u32,
+    action: String,
+    hex_content: Option<String>,
+) -> Result<(), String> {
+    if port.trim().is_empty() {
+        return Err("请先选择串口设备".to_string());
+    }
+
+    {
+        let mut guard = state.child.lock().map_err(|e| e.to_string())?;
+        if let Some(mut prev) = guard.take() {
+            let _ = prev.kill();
+            let _ = prev.wait();
+        }
+    }
+
+    let stc8prog = resolve_stc8prog_path(&app)?;
+    let mut cmd = Command::new(&stc8prog);
+    cmd.arg("-p").arg(&port).arg("-s").arg(baud.to_string());
+
+    match action.as_str() {
+        "info" => {
+            cmd.arg("-i");
+        }
+        "erase" => {
+            cmd.arg("-e");
+        }
+        "flash" => {
+            let content = hex_content.ok_or_else(|| "请先选择要烧录的 .hex 固件文件".to_string())?;
+            let dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("无法获取数据目录: {}", e))?;
+            if !dir.exists() {
+                fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败: {}", e))?;
+            }
+            let hex_path = dir.join("flash_target.hex");
+            fs::write(&hex_path, content).map_err(|e| format!("写入临时固件失败: {}", e))?;
+            cmd.arg("-f").arg(&hex_path);
+        }
+        _ => return Err(format!("不支持的操作: {}", action)),
+    }
+
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("启动 stc8prog 失败: {}", e))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    {
+        let mut guard = state.child.lock().map_err(|e| e.to_string())?;
+        *guard = Some(child);
+    }
+
+    if let Some(out) = stdout {
+        let app_clone = app.clone();
+        thread::spawn(move || {
+            let reader = BufReader::new(out);
+            for line in reader.lines().map_while(Result::ok) {
+                let _ = app_clone.emit(
+                    "flash-log",
+                    serde_json::json!({ "stream": "stdout", "line": line }),
+                );
+            }
+        });
+    }
+
+    if let Some(err) = stderr {
+        let app_clone = app.clone();
+        thread::spawn(move || {
+            let reader = BufReader::new(err);
+            for line in reader.lines().map_while(Result::ok) {
+                let _ = app_clone.emit(
+                    "flash-log",
+                    serde_json::json!({ "stream": "stderr", "line": line }),
+                );
+            }
+        });
+    }
+
+    let child_arc = Arc::clone(&state.child);
+    let app_done = app.clone();
+    thread::spawn(move || {
+        loop {
+            thread::sleep(std::time::Duration::from_millis(80));
+            let mut guard = match child_arc.lock() {
+                Ok(g) => g,
+                Err(_) => break,
+            };
+            if let Some(child_ref) = guard.as_mut() {
+                match child_ref.try_wait() {
+                    Ok(Some(status)) => {
+                        let code = status.code().unwrap_or(-1);
+                        let success = status.success();
+                        *guard = None;
+                        let _ = app_done.emit(
+                            "flash-done",
+                            serde_json::json!({
+                                "success": success,
+                                "code": code,
+                                "message": if success { "操作完成" } else { "操作未完成或已取消" }
+                            }),
+                        );
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        *guard = None;
+                        let _ = app_done.emit(
+                            "flash-done",
+                            serde_json::json!({
+                                "success": false,
+                                "code": -1,
+                                "message": format!("等待进程出错: {}", e)
+                            }),
+                        );
+                        break;
+                    }
+                }
+            } else {
+                let _ = app_done.emit(
+                    "flash-done",
+                    serde_json::json!({
+                        "success": false,
+                        "code": -1,
+                        "message": "已取消操作"
+                    }),
+                );
+                break;
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(FlashState {
+            child: Arc::new(Mutex::new(None)),
+        })
+        .invoke_handler(tauri::generate_handler![
+            load_store,
+            save_store,
+            fetch_lcsc_detail,
+            search_lcsc_by_keyword,
+            list_serial_ports,
+            run_stc_task,
+            cancel_stc_task
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

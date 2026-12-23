@@ -1,0 +1,907 @@
+<template>
+  <div class="flash-shell">
+    <!-- Top Header -->
+    <header class="flash-header">
+      <div class="header-left">
+        <button
+          v-if="show3D"
+          class="back-btn"
+          @click="show3D = false"
+        >
+          ← 返回上一级
+        </button>
+        <button
+          v-else
+          class="back-btn"
+          @click="$emit('back')"
+        >
+          ← 首页
+        </button>
+        <div class="header-badge">⚡ 芯片程序烧录</div>
+        <span v-if="show3D" class="header-sub">
+          当前演示：{{ selectedChip.name }} · {{ selectedMode.socketName }}
+        </span>
+      </div>
+      <div class="header-right" />
+    </header>
+
+    <!-- Main Content: Setup & Pinout View OR 3D Demo View -->
+    <div v-if="!show3D" class="setup-body">
+      <div class="setup-container">
+        <!-- Left Column: Chip Selection + "安装 3D 演示" Entry -->
+        <section class="panel-card">
+          <div class="section-title">1. 选择目标芯片</div>
+          <div class="chip-list">
+            <button
+              v-for="chip in FLASH_CHIPS"
+              :key="chip.id"
+              class="chip-option"
+              :class="{ active: selectedChipId === chip.id }"
+              @click="selectChip(chip.id)"
+            >
+              <div class="chip-opt-top">
+                <span class="chip-name">{{ chip.name }}</span>
+                <span class="chip-pkg">{{ chip.package }}</span>
+              </div>
+              <div class="chip-desc">{{ chip.summary }}</div>
+            </button>
+          </div>
+
+          <div class="section-title" style="margin-top: 18px">2. 选择烧录座规格</div>
+          <div class="mode-list">
+            <button
+              v-for="m in selectedChip.socketModes"
+              :key="m.id"
+              class="mode-option"
+              :class="{ active: selectedModeId === m.id }"
+              @click="selectedModeId = m.id"
+            >
+              <div class="mode-label">{{ m.label }}</div>
+              <div class="mode-note">{{ m.note }}</div>
+            </button>
+          </div>
+
+          <!-- Prominent 3D Installation Demo Button right below Chip & Socket Selection -->
+          <button class="demo-3d-btn" @click="show3D = true">
+            <span class="demo-3d-icon">🧊</span>
+            <div class="demo-3d-text">
+              <div class="demo-3d-title">安装 3D 演示</div>
+              <div class="demo-3d-sub">查看 USB-TTL、烧录座背面排针与芯片 1 脚方向的 3D 实物连线</div>
+            </div>
+            <span class="demo-3d-arrow">进入 →</span>
+          </button>
+        </section>
+
+        <!-- Right Column: Wiring Table & Cold-Start Guide -->
+        <section class="panel-card">
+          <div class="section-title">USB-TTL 接线对照表（防接错核对）</div>
+          <div class="warn-banner">
+            ⚠️ 接线前务必先拔掉 USB 下载器 <strong>TXD 与 RXD</strong> 之间的黄色回环跳线帽！
+          </div>
+
+          <table class="wire-table">
+            <thead>
+              <tr>
+                <th>信号</th>
+                <th>USB 模块引脚</th>
+                <th>烧录座背面位置</th>
+                <th>对应芯片引脚</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="w in selectedMode.wires" :key="w.id">
+                <td>
+                  <span class="wire-dot" :style="{ background: w.color }" />
+                  <strong>{{ w.label }}</strong>
+                </td>
+                <td class="mono">{{ w.usbPin }} ({{ w.wireColorName }})</td>
+                <td>{{ w.backPosText }}</td>
+                <td class="mono">Pin {{ w.chipPin }} ({{ w.chipPinName }})</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="section-title" style="margin-top: 20px">STC 在线烧录控制台</div>
+          <div class="flash-console-box">
+            <div class="fc-row">
+              <div class="fc-field">
+                <label class="fc-label">串口设备</label>
+                <div class="fc-port-row">
+                  <n-select
+                    v-model:value="selectedPort"
+                    :options="portOptions"
+                    placeholder="请选择串口..."
+                    size="small"
+                    style="flex: 1; min-width: 0"
+                  />
+                  <button class="fc-mini-btn" @click="refreshPorts" :disabled="isFlashing" title="刷新串口列表">
+                    🔄 刷新
+                  </button>
+                </div>
+              </div>
+              <div class="fc-field fc-baud">
+                <label class="fc-label">下载波特率</label>
+                <n-select
+                  v-model:value="selectedBaud"
+                  :options="baudOptions"
+                  :disabled="isFlashing"
+                  size="small"
+                />
+              </div>
+            </div>
+
+            <div class="fc-field">
+              <label class="fc-label">选择固件 (.hex)</label>
+              <div class="fc-file-row">
+                <label class="fc-file-btn">
+                  选择 .hex 文件
+                  <input type="file" accept=".hex,.ihx" hidden @change="onHexFileChange" :disabled="isFlashing" />
+                </label>
+                <span class="fc-file-name">
+                  {{ hexFileName ? `${hexFileName} (${hexSizeLabel})` : '未选择固件文件' }}
+                </span>
+              </div>
+            </div>
+
+            <div class="fc-actions">
+              <button
+                class="fc-btn primary"
+                @click="startTask('flash')"
+                :disabled="isFlashing || !selectedPort || !hexContent"
+              >
+                ⚡ 开始烧录程序
+              </button>
+              <button
+                class="fc-btn"
+                @click="startTask('info')"
+                :disabled="isFlashing || !selectedPort"
+              >
+                🔍 检测芯片
+              </button>
+              <button
+                class="fc-btn warn"
+                @click="startTask('erase')"
+                :disabled="isFlashing || !selectedPort"
+              >
+                🧹 擦除芯片
+              </button>
+              <button
+                v-if="isFlashing"
+                class="fc-btn stop"
+                @click="cancelTask"
+              >
+                ⏹ 停止
+              </button>
+            </div>
+
+            <div class="fc-log-box" ref="logBoxRef">
+              <div v-if="flashLogs.length === 0" class="fc-log-empty">
+                提示：点击“开始烧录程序”或“检测芯片”后，请将黄线 (5V/VCC) 拔下再插上，触发芯片冷启动。
+              </div>
+              <div
+                v-for="(item, idx) in flashLogs"
+                :key="idx"
+                class="fc-log-line"
+                :class="item.stream"
+              >
+                {{ item.line }}
+              </div>
+            </div>
+          </div>
+
+          <div class="section-title" style="margin-top: 20px">STC 冷启动烧录步骤</div>
+          <ol class="step-list">
+            <li v-for="(s, i) in selectedChip.steps" :key="i">{{ s }}</li>
+          </ol>
+
+          <div class="chip-meta-row">
+            <span>工作电压：{{ selectedChip.voltage }}</span>
+            <span>波特率建议：{{ selectedChip.baudHint }}</span>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- 3D Installation & Wiring Demo View -->
+    <div v-else class="demo-3d-body">
+      <aside class="demo-sidebar">
+        <div class="sidebar-block">
+          <div class="sb-label">已选芯片</div>
+          <n-select
+            v-model:value="selectedChipId"
+            :options="chipOptions"
+            size="small"
+            @update:value="onChipSelectChange"
+          />
+        </div>
+
+        <div class="sidebar-block">
+          <div class="sb-label">烧录座规格</div>
+          <n-select
+            v-model:value="selectedModeId"
+            :options="modeOptions"
+            size="small"
+          />
+          <p class="sb-note">{{ selectedMode.note }}</p>
+        </div>
+
+        <div class="sidebar-block">
+          <div class="sb-label">4 根杜邦线对应关系</div>
+          <div class="sb-wire-list">
+            <div v-for="w in selectedMode.wires" :key="w.id" class="sb-wire-item">
+              <div class="sb-wire-head">
+                <span class="wire-dot" :style="{ background: w.color }" />
+                <span>USB <strong>{{ w.usbPin }}</strong> ({{ w.wireColorName }})</span>
+                <span class="arrow">→</span>
+                <span>Pin {{ w.chipPin }} ({{ w.chipPinName }})</span>
+              </div>
+              <div class="sb-wire-pos">{{ w.backPosText }}</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="demo-viewport">
+        <Flash3DViewer :chip="selectedChip" :socket-mode="selectedMode" />
+      </main>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { NSelect } from 'naive-ui';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { FLASH_CHIPS } from '../data/flashChips.js';
+import Flash3DViewer from './Flash3DViewer.vue';
+
+defineEmits(['back']);
+
+const selectedChipId = ref(FLASH_CHIPS[0].id);
+const selectedModeId = ref(FLASH_CHIPS[0].socketModes[0].id);
+const show3D = ref(false);
+
+const serialPorts = ref([]);
+const selectedPort = ref(null);
+const selectedBaud = ref(115200);
+
+const portOptions = computed(() => serialPorts.value.map((p) => ({ label: p, value: p })));
+const baudOptions = [
+  { label: '115200 (稳妥)', value: 115200 },
+  { label: '230400', value: 230400 },
+  { label: '460800', value: 460800 },
+  { label: '921600', value: 921600 },
+  { label: '1152000 (高速)', value: 1152000 },
+];
+const chipOptions = computed(() => FLASH_CHIPS.map((c) => ({ label: c.name, value: c.id })));
+const modeOptions = computed(() =>
+  selectedChip.value.socketModes.map((m) => ({ label: m.socketName, value: m.id }))
+);
+const hexFileName = ref('');
+const hexContent = ref('');
+const isFlashing = ref(false);
+const flashLogs = ref([]);
+const logBoxRef = ref(null);
+
+let unlistenLog = null;
+let unlistenDone = null;
+
+const isTauriEnv = () => typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+
+const hexSizeLabel = computed(() => {
+  const bytes = new Blob([hexContent.value]).size;
+  return bytes > 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
+});
+
+function appendLog(stream, line) {
+  const cleanLine = String(line).replace(/\x1b\[[0-9;]*m/g, '');
+  flashLogs.value.push({ stream, line: cleanLine });
+  nextTick(() => {
+    if (logBoxRef.value) {
+      logBoxRef.value.scrollTop = logBoxRef.value.scrollHeight;
+    }
+  });
+}
+
+async function refreshPorts() {
+  if (!isTauriEnv()) {
+    appendLog('stderr', '当前为浏览器预览模式，串口烧录需在 Tauri 桌面端中运行。');
+    return;
+  }
+  try {
+    const ports = await invoke('list_serial_ports');
+    serialPorts.value = ports || [];
+    if (ports.length > 0 && !ports.includes(selectedPort.value)) {
+      selectedPort.value = ports[0];
+    }
+  } catch (err) {
+    appendLog('stderr', `获取串口失败: ${err}`);
+  }
+}
+
+function onHexFileChange(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  hexFileName.value = file.name;
+  const reader = new FileReader();
+  reader.onload = () => {
+    hexContent.value = String(reader.result || '');
+  };
+  reader.readAsText(file);
+}
+
+async function startTask(action) {
+  if (!isTauriEnv()) {
+    appendLog('stderr', '请在 Tauri 桌面端运行以使用串口烧录功能。');
+    return;
+  }
+  flashLogs.value = [];
+  isFlashing.value = true;
+  const actionLabel = action === 'flash' ? '烧录固件' : action === 'erase' ? '擦除芯片' : '检测芯片';
+  appendLog('status', `>>> 开始${actionLabel} (${selectedPort.value} @ ${selectedBaud.value})...`);
+  appendLog('status', '>>> 请拔插 VCC (黄线) 触发冷启动，等待芯片握手...');
+
+  try {
+    await invoke('run_stc_task', {
+      port: selectedPort.value,
+      baud: selectedBaud.value,
+      action,
+      hexContent: action === 'flash' ? hexContent.value : null,
+    });
+  } catch (err) {
+    isFlashing.value = false;
+    appendLog('stderr', `启动失败: ${err}`);
+  }
+}
+
+async function cancelTask() {
+  if (!isTauriEnv()) return;
+  try {
+    await invoke('cancel_stc_task');
+  } catch (err) {
+    appendLog('stderr', `取消失败: ${err}`);
+  }
+}
+
+onMounted(async () => {
+  await refreshPorts();
+  if (isTauriEnv()) {
+    unlistenLog = await listen('flash-log', (event) => {
+      const { stream, line } = event.payload || {};
+      if (line) appendLog(stream || 'stdout', line);
+    });
+    unlistenDone = await listen('flash-done', (event) => {
+      const { success, message } = event.payload || {};
+      isFlashing.value = false;
+      appendLog(success ? 'success' : 'stderr', `>>> ${message || (success ? '完成' : '失败')}`);
+    });
+  }
+});
+
+onBeforeUnmount(() => {
+  if (unlistenLog) unlistenLog();
+  if (unlistenDone) unlistenDone();
+  if (isFlashing.value && isTauriEnv()) {
+    invoke('cancel_stc_task').catch(() => {});
+  }
+});
+
+const selectedChip = computed(
+  () => FLASH_CHIPS.find((c) => c.id === selectedChipId.value) || FLASH_CHIPS[0]
+);
+
+const selectedMode = computed(
+  () =>
+    selectedChip.value.socketModes.find((m) => m.id === selectedModeId.value) ||
+    selectedChip.value.socketModes[0]
+);
+
+function selectChip(id) {
+  selectedChipId.value = id;
+  const chip = FLASH_CHIPS.find((c) => c.id === id);
+  if (chip && chip.socketModes.length > 0) {
+    selectedModeId.value = chip.socketModes[0].id;
+  }
+}
+
+function onChipSelectChange() {
+  selectChip(selectedChipId.value);
+}
+</script>
+
+<style scoped>
+.flash-shell {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-dark);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+.flash-header {
+  height: 54px;
+  padding: 0 20px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.back-btn,
+.mode-switch-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.back-btn:hover,
+.mode-switch-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.header-badge {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  padding: 4px 10px;
+  border-radius: 99px;
+}
+
+.header-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.setup-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+  display: flex;
+  justify-content: center;
+}
+
+.setup-container {
+  width: 100%;
+  max-width: 1120px;
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .setup-container {
+    grid-template-columns: 1fr;
+  }
+}
+
+.panel-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+}
+
+.section-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+}
+
+.chip-list,
+.mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chip-option,
+.mode-option {
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  color: inherit;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.chip-option.active,
+.mode-option.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.chip-opt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.chip-name {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.chip-pkg {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+}
+
+.chip-desc,
+.mode-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.mode-label {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.demo-3d-btn {
+  margin-top: 18px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(245, 158, 11, 0.18));
+  border: 1px solid rgba(56, 189, 248, 0.6);
+  border-radius: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  color: inherit;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.demo-3d-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(56, 189, 248, 0.2);
+}
+
+.demo-3d-icon {
+  font-size: 28px;
+}
+
+.demo-3d-text {
+  flex: 1;
+}
+
+.demo-3d-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.demo-3d-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.demo-3d-arrow {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.warn-banner {
+  font-size: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+  padding: 8px 12px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+
+.wire-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.wire-table th,
+.wire-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wire-table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.wire-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.step-list {
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--text-secondary);
+}
+
+.chip-meta-row {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* 3D View Layout */
+.demo-3d-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.demo-sidebar {
+  width: 300px;
+  flex-shrink: 0;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.sidebar-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sb-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.sb-select {
+  width: 100%;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 13px;
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+
+.sb-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sb-wire-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sb-wire-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.sb-wire-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sb-wire-head .arrow {
+  color: var(--text-secondary);
+}
+
+.sb-wire-pos {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.demo-viewport {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+/* Flash Console Box */
+.flash-console-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fc-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.fc-field {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fc-baud {
+  flex: 0 0 160px;
+  min-width: 140px;
+}
+
+.fc-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.fc-port-row,
+.fc-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fc-select {
+  flex: 1;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+
+.fc-mini-btn,
+.fc-file-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fc-mini-btn:hover,
+.fc-file-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.fc-file-name {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fc-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.fc-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fc-btn.primary {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: var(--accent);
+}
+
+.fc-btn.warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.fc-btn.stop {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.6);
+  color: #fca5a5;
+}
+
+.fc-log-box {
+  background: #090d14;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  height: 145px;
+  overflow-y: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.fc-log-empty {
+  color: #64748b;
+}
+
+.fc-log-line.stdout {
+  color: #cbd5e1;
+}
+
+.fc-log-line.stderr {
+  color: #fca5a5;
+}
+
+.fc-log-line.status {
+  color: #38bdf8;
+}
+
+.fc-log-line.success {
+  color: #4ade80;
+  font-weight: 700;
+}
+</style>

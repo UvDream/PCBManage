@@ -1,0 +1,537 @@
+<template>
+  <div class="viewer-wrapper" ref="containerRef">
+    <div class="viewer-toolbar">
+      <div class="toolbar-group">
+        <span class="toolbar-label">板材阻焊</span>
+        <button
+          v-for="c in boardColors"
+          :key="c.hex"
+          class="color-dot"
+          :class="{ active: boardColor === c.hex }"
+          :style="{ background: c.hex }"
+          :title="c.name"
+          @click="setBoardColor(c.hex)"
+        />
+      </div>
+      <div class="toolbar-divider" />
+      <button class="tool-btn" @click="resetCamera" title="复位 3D 视角">
+        复位视角
+      </button>
+      <button
+        class="tool-btn"
+        :class="{ active: autoFocus }"
+        @click="autoFocus = !autoFocus"
+        title="点击元器件时自动拉近视角"
+      >
+        自动聚焦: {{ autoFocus ? '开' : '关' }}
+      </button>
+    </div>
+
+    <!-- Hover tooltip -->
+    <div
+      v-if="hoveredComp"
+      class="hover-tooltip"
+      :style="{ left: tooltipPos.x + 'px', top: tooltipPos.y + 'px' }"
+    >
+      <div class="tt-title">
+        <span class="tt-des">{{ hoveredComp.designator || hoveredComp.name }}</span>
+        <span v-if="hoveredComp.resolvedLcscCode" class="tt-lcsc">{{ hoveredComp.resolvedLcscCode }}</span>
+      </div>
+      <div class="tt-sub">{{ hoveredComp.name }} · {{ hoveredComp.footprint }}</div>
+    </div>
+
+    <div class="viewer-hint">
+      左键旋转 · 右键平移 · 滚轮缩放 · 点击元器件查看立创商城图片与参数
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { computeBoardBounds, buildBoardGroup, buildComponentMesh } from '../three/pcbBuilder.js';
+import { getComponentPolarityInfo } from '../utils/polarityHelper.js';
+
+const props = defineProps({
+  pcbData: { type: Object, required: true },
+  selectedId: { type: String, default: null },
+  highlightedIds: { type: Array, default: () => [] },
+  solderedIds: { type: Array, default: () => [] },
+});
+
+const emit = defineEmits(['select']);
+
+const containerRef = ref(null);
+const hoveredComp = ref(null);
+const tooltipPos = ref({ x: 0, y: 0 });
+const boardColor = ref('#0a4c8c');
+const autoFocus = ref(true);
+
+const boardColors = [
+  { name: '深海蓝', hex: '#0a4c8c' },
+  { name: '经典绿油', hex: '#0e5a31' },
+  { name: '哑光黑', hex: '#181b20' },
+  { name: '中国红', hex: '#7f1d1d' },
+];
+
+let scene, camera, renderer, controls, animFrameId;
+let boardMatRef = null;
+let traceMatRef = null;
+let selectionRing = null;
+let pin1Marker = null;
+let boardBounds = null;
+const compGroups = new Map(); // id -> THREE.Group
+const compMap = new Map(); // id -> comp data
+const origMaterials = new Map(); // mesh.uuid -> { emissive, opacity, transparent }
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let pointerDownPos = { x: 0, y: 0 };
+let targetLerp = null;
+
+function setBoardColor(hex) {
+  boardColor.value = hex;
+  if (boardMatRef) {
+    boardMatRef.color.set(hex);
+  }
+  if (traceMatRef) {
+    traceMatRef.color.set(hex).lerp(new THREE.Color('#22c55e'), 0.25);
+  }
+}
+
+function resetCamera() {
+  if (!camera || !controls) return;
+  targetLerp = {
+    camPos: new THREE.Vector3(0, 58, 48),
+    target: new THREE.Vector3(0, 0, 0),
+  };
+}
+
+function focusOnComponent(id) {
+  const grp = compGroups.get(id);
+  if (!grp || !autoFocus.value) return;
+  const pos = grp.position.clone();
+  const isBottom = pos.y < -0.5;
+  const offset = new THREE.Vector3(0, isBottom ? -20 : 20, 18);
+  targetLerp = {
+    camPos: pos.clone().add(offset),
+    target: pos,
+  };
+}
+
+function updateVisualStates() {
+  const solderedSet = new Set(props.solderedIds);
+  const highlightSet = new Set(props.highlightedIds);
+
+  for (const [id, grp] of compGroups.entries()) {
+    const isSelected = id === props.selectedId;
+    const isHighlighted = highlightSet.has(id);
+    const isSoldered = solderedSet.has(id);
+    const isHovered = hoveredComp.value?.id === id;
+
+    grp.traverse((child) => {
+      if (!child.isMesh || !child.material) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      mats.forEach((m) => {
+        if (!origMaterials.has(m.uuid)) {
+          origMaterials.set(m.uuid, {
+            emissive: m.emissive ? m.emissive.clone() : new THREE.Color(0x000000),
+            emissiveIntensity: m.emissiveIntensity ?? 1,
+            opacity: m.opacity ?? 1,
+            transparent: m.transparent ?? false,
+          });
+        }
+        const orig = origMaterials.get(m.uuid);
+        if (m.emissive) {
+          if (isSelected) {
+            m.emissive.set('#0ea5e9');
+            m.emissiveIntensity = 0.65;
+          } else if (isHighlighted) {
+            m.emissive.set('#f59e0b');
+            m.emissiveIntensity = 0.55;
+          } else if (isHovered) {
+            m.emissive.set('#38bdf8');
+            m.emissiveIntensity = 0.35;
+          } else if (isSoldered) {
+            m.emissive.set('#16a34a');
+            m.emissiveIntensity = 0.25;
+          } else {
+            m.emissive.copy(orig.emissive);
+            m.emissiveIntensity = orig.emissiveIntensity;
+          }
+        }
+        if (isSoldered && !isSelected && !isHighlighted) {
+          m.transparent = true;
+          m.opacity = 0.45;
+        } else {
+          m.transparent = orig.transparent;
+          m.opacity = orig.opacity;
+        }
+      });
+    });
+  }
+
+  if (selectionRing) {
+    const selGrp = props.selectedId ? compGroups.get(props.selectedId) : null;
+    if (selGrp) {
+      selectionRing.visible = true;
+      const isBottom = selGrp.position.y < -0.5;
+      selectionRing.position.set(selGrp.position.x, isBottom ? -1.72 : 0.12, selGrp.position.z);
+    } else {
+      selectionRing.visible = false;
+    }
+  }
+
+  if (pin1Marker && boardBounds) {
+    const selComp = props.selectedId ? compMap.get(props.selectedId) : null;
+    const pol = selComp ? getComponentPolarityInfo(selComp) : null;
+    const pin1 = selComp?.pins?.find((p) => String(p.num) === '1') || selComp?.pins?.[0];
+    if (selComp && pol && pol.level !== 'nonpolar' && pin1) {
+      const px = (pin1.x - boardBounds.centerX) * 0.0254;
+      const pz = -(pin1.y - boardBounds.centerY) * 0.0254;
+      const isBottom = selComp.layer === 2;
+      pin1Marker.visible = true;
+      pin1Marker.position.set(px, isBottom ? -1.95 : 0.45, pz);
+      pin1Marker.material.color.set(pol.level === 'polar' ? '#ef4444' : '#f59e0b');
+    } else {
+      pin1Marker.visible = false;
+    }
+  }
+}
+
+function initScene() {
+  const el = containerRef.value;
+  if (!el) return;
+
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color('#0b0f17');
+
+  const w = el.clientWidth || 800;
+  const h = el.clientHeight || 600;
+  camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 1000);
+  camera.position.set(0, 58, 48);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setSize(w, h);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  el.appendChild(renderer.domElement);
+
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.maxPolarAngle = Math.PI;
+  controls.minDistance = 8;
+  controls.maxDistance = 180;
+
+  // Lighting
+  scene.add(new THREE.AmbientLight('#ffffff', 0.72));
+  const hemi = new THREE.HemisphereLight('#e0f2fe', '#0f172a', 0.55);
+  scene.add(hemi);
+
+  const dirLight = new THREE.DirectionalLight('#ffffff', 1.45);
+  dirLight.position.set(35, 65, 40);
+  dirLight.castShadow = true;
+  dirLight.shadow.mapSize.set(2048, 2048);
+  dirLight.shadow.camera.near = 10;
+  dirLight.shadow.camera.far = 200;
+  const d = 50;
+  dirLight.shadow.camera.left = -d;
+  dirLight.shadow.camera.right = d;
+  dirLight.shadow.camera.top = d;
+  dirLight.shadow.camera.bottom = -d;
+  scene.add(dirLight);
+
+  const rimLight = new THREE.DirectionalLight('#38bdf8', 0.45);
+  rimLight.position.set(-40, 25, -40);
+  scene.add(rimLight);
+
+  // Subtle grid floor
+  const grid = new THREE.GridHelper(160, 32, '#1e293b', '#131b2b');
+  grid.position.y = -2.2;
+  scene.add(grid);
+
+  // Build PCB
+  const bounds = computeBoardBounds(props.pcbData.polys);
+  boardBounds = bounds;
+  const { group: boardGroup, boardMat, traceTopMat } = buildBoardGroup(props.pcbData, bounds, boardColor.value);
+  boardMatRef = boardMat;
+  traceMatRef = traceTopMat;
+  scene.add(boardGroup);
+
+  // Build Components
+  for (const comp of props.pcbData.components || []) {
+    compMap.set(comp.id, comp);
+    const meshGroup = buildComponentMesh(comp, bounds);
+    compGroups.set(comp.id, meshGroup);
+    scene.add(meshGroup);
+  }
+
+  // Selection ring indicator
+  const ringGeo = new THREE.RingGeometry(2.4, 3.0, 36);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: '#38bdf8',
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.9,
+  });
+  selectionRing = new THREE.Mesh(ringGeo, ringMat);
+  selectionRing.visible = false;
+  scene.add(selectionRing);
+
+  // Pin 1 / polarity marker sphere
+  const pinGeo = new THREE.SphereGeometry(0.45, 16, 16);
+  const pinMat = new THREE.MeshBasicMaterial({
+    color: '#ef4444',
+    transparent: true,
+    opacity: 0.92,
+  });
+  pin1Marker = new THREE.Mesh(pinGeo, pinMat);
+  pin1Marker.visible = false;
+  scene.add(pin1Marker);
+
+  updateVisualStates();
+
+  // Events
+  const dom = renderer.domElement;
+  dom.addEventListener('pointermove', onPointerMove);
+  dom.addEventListener('pointerdown', onPointerDown);
+  dom.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('resize', onResize);
+
+  const clock = new THREE.Clock();
+  function animate() {
+    animFrameId = requestAnimationFrame(animate);
+    const t = clock.getElapsedTime();
+
+    if (selectionRing && selectionRing.visible) {
+      const s = 1 + Math.sin(t * 5) * 0.12;
+      selectionRing.scale.set(s, 1, s);
+    }
+
+    if (targetLerp) {
+      camera.position.lerp(targetLerp.camPos, 0.12);
+      controls.target.lerp(targetLerp.target, 0.12);
+      if (camera.position.distanceTo(targetLerp.camPos) < 0.15) {
+        targetLerp = null;
+      }
+    }
+
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+}
+
+function getHitComponentId(clientX, clientY) {
+  if (!renderer || !camera) return null;
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  const targets = Array.from(compGroups.values());
+  const hits = raycaster.intersectObjects(targets, true);
+  if (hits.length > 0) {
+    return hits[0].object.userData?.componentId || null;
+  }
+  return null;
+}
+
+function onPointerMove(e) {
+  const rect = containerRef.value.getBoundingClientRect();
+  tooltipPos.value = { x: e.clientX - rect.left + 14, y: e.clientY - rect.top + 14 };
+  const id = getHitComponentId(e.clientX, e.clientY);
+  const next = id ? compMap.get(id) : null;
+  if (hoveredComp.value?.id !== next?.id) {
+    hoveredComp.value = next || null;
+    renderer.domElement.style.cursor = next ? 'pointer' : 'grab';
+    updateVisualStates();
+  }
+}
+
+function onPointerDown(e) {
+  pointerDownPos = { x: e.clientX, y: e.clientY };
+  targetLerp = null; // Cancel camera auto-lerp if user interacts
+}
+
+function onPointerUp(e) {
+  const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+  if (dist > 5) return; // Was a drag, not a click
+  const id = getHitComponentId(e.clientX, e.clientY);
+  if (id && compMap.has(id)) {
+    emit('select', compMap.get(id));
+  }
+}
+
+function onResize() {
+  const el = containerRef.value;
+  if (!el || !renderer || !camera) return;
+  const w = el.clientWidth;
+  const h = el.clientHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+
+watch(() => props.selectedId, (newId) => {
+  updateVisualStates();
+  if (newId) focusOnComponent(newId);
+});
+
+watch(() => [props.highlightedIds, props.solderedIds], () => {
+  updateVisualStates();
+}, { deep: true });
+
+onMounted(() => {
+  initScene();
+});
+
+onBeforeUnmount(() => {
+  cancelAnimationFrame(animFrameId);
+  window.removeEventListener('resize', onResize);
+  if (renderer?.domElement) {
+    renderer.domElement.removeEventListener('pointermove', onPointerMove);
+    renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+    renderer.domElement.removeEventListener('pointerup', onPointerUp);
+  }
+  controls?.dispose();
+  renderer?.dispose();
+});
+</script>
+
+<style scoped>
+.viewer-wrapper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+}
+
+.viewer-toolbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: rgba(17, 24, 39, 0.85);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.toolbar-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-right: 2px;
+}
+
+.color-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+}
+
+.color-dot:hover {
+  transform: scale(1.15);
+}
+
+.color-dot.active {
+  border-color: var(--accent);
+  transform: scale(1.15);
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+
+.tool-btn {
+  background: #1e293b;
+  color: var(--text-primary);
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.tool-btn:hover {
+  border-color: var(--accent);
+}
+
+.tool-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.hover-tooltip {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 7px 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  max-width: 240px;
+}
+
+.tt-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.tt-lcsc {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.2);
+  color: var(--accent);
+}
+
+.tt-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  word-break: break-all;
+}
+
+.viewer-hint {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  background: rgba(17, 24, 39, 0.78);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+</style>
