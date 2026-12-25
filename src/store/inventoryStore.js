@@ -200,6 +200,140 @@ async function searchLcscCodeByModel(model, footprint = '') {
   }
 }
 
+export function extractLcscCodeFromInput(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return { code: '', productId: '' };
+
+  if (/^C\d+$/i.test(raw)) {
+    return { code: raw.toUpperCase(), productId: '' };
+  }
+
+  const queryMatch = raw.match(/[?&](?:productCode|lcscCode|lcsc|code|k)=(C\d{2,})/i);
+  if (queryMatch) {
+    return { code: queryMatch[1].toUpperCase(), productId: '' };
+  }
+
+  const pathMatch = raw.match(/(?:_|\/|-)(C\d{3,})(?:\.html|[/?#]|$)/i);
+  if (pathMatch) {
+    return { code: pathMatch[1].toUpperCase(), productId: '' };
+  }
+
+  const itemMatch = raw.match(/szlcsc\.com\/(?:product\/)?(\d+)\.html/i);
+  if (itemMatch) {
+    return { code: '', productId: itemMatch[1] };
+  }
+
+  const tokenMatch = raw.match(/\b(C\d{3,})\b/i);
+  if (tokenMatch) {
+    return { code: tokenMatch[1].toUpperCase(), productId: '' };
+  }
+
+  return { code: '', productId: '' };
+}
+
+export async function fetchLcscProductByInput(input) {
+  const rawInput = String(input || '').trim();
+  let { code, productId } = extractLcscCodeFromInput(rawInput);
+  if (!code && productId) {
+    throw new Error(
+      `该链接只含立创数字 ID（${productId}），公开接口无法通过数字 ID 反查 C 编号；请直接复制页面上的「C 编号」（如 C1591）或「元件型号」粘贴到此输入框`
+    );
+  }
+  if (!code && rawInput && !/^https?:\/\//i.test(rawInput)) {
+    const foundCode = await searchLcscCodeByModel(rawInput);
+    if (foundCode) {
+      code = foundCode;
+    }
+  }
+  if (!code) {
+    throw new Error('未能识别出立创商品编号（请粘贴含 C 编号的链接、C 编号如 C1591，或元件型号）');
+  }
+
+  let data = null;
+
+  const cat = getLcscCatalogInfo(code);
+  if (cat?.lcscDetail) {
+    const d = cat.lcscDetail;
+    data = {
+      lcscCode: code,
+      model: d.productModel || cat.manufacturerId || '',
+      brand: d.brandName || cat.manufacturer || '',
+      footprint: d.encapStandard || cat.footprint || '',
+      category: d.catalogName || '',
+      name: cat.spec || d.productModel || '',
+      unitPrice: '',
+      images: Array.isArray(d.images) ? d.images.slice(0, 4) : [],
+      pdfUrl: d.pdfUrl || '',
+      lcscUrl: d.lcscUrl || `https://so.szlcsc.com/global.html?k=${code}`,
+      params: Array.isArray(d.params)
+        ? d.params.map((p) => ({
+            name: p.name || p.nameEn || '',
+            nameEn: p.nameEn || '',
+            value: p.value || '',
+            isMain: Boolean(p.isMain),
+          }))
+        : [],
+      source: '立创商城',
+    };
+  }
+
+  if (isTauriEnv()) {
+    try {
+      const raw = await invoke('fetch_lcsc_detail', { productCode: code });
+      const json = JSON.parse(raw);
+      const r = json?.result;
+      if (json?.code === 200 && r) {
+        const firstPrice = Array.isArray(r.productPriceList) ? r.productPriceList[0] : null;
+        let unitPrice = data?.unitPrice || '';
+        if (firstPrice?.productPrice) {
+          unitPrice = `$${firstPrice.productPrice}/个`;
+        }
+        data = {
+          lcscCode: r.productCode || code,
+          model: r.productModel || data?.model || '',
+          brand: r.brandNameEn || data?.brand || '',
+          footprint: r.encapStandard || data?.footprint || '',
+          category: r.catalogName || r.parentCatalogName || data?.category || '',
+          name: data?.name || r.productNameEn || r.productKeyAttributes || '',
+          unitPrice,
+          images:
+            Array.isArray(r.productImages) && r.productImages.length > 0
+              ? r.productImages.slice(0, 4)
+              : data?.images || [],
+          pdfUrl: r.pdfUrl || data?.pdfUrl || '',
+          lcscUrl: r.productId
+            ? `https://item.szlcsc.com/${r.productId}.html`
+            : data?.lcscUrl || `https://so.szlcsc.com/global.html?k=${code}`,
+          params:
+            Array.isArray(r.paramVOList) && r.paramVOList.length > 0
+              ? r.paramVOList.map((p) => ({
+                  name: p.paramName || p.paramNameEn || '',
+                  nameEn: p.paramNameEn || '',
+                  value: p.paramValue || p.paramValueEn || '',
+                  isMain: Boolean(p.isMain),
+                }))
+              : data?.params || [],
+          source: '立创商城',
+        };
+      }
+    } catch (err) {
+      if (!data) {
+        throw new Error(`获取 ${code} 立创详情失败：${err.message || err}`);
+      }
+    }
+  }
+
+  if (!data) {
+    throw new Error(
+      isTauriEnv()
+        ? `未查询到 ${code} 的立创商品信息，请检查编号或网络`
+        : `当前为浏览器环境，本地资料库未收录 ${code}；请在桌面端使用在线自动抓取`
+    );
+  }
+
+  return data;
+}
+
 export async function enrichInventoryItemFromLcsc(item) {
   if (!item) return false;
 
@@ -405,6 +539,9 @@ export function upsertSingleItem(form) {
       source: form.source?.trim() || '',
       minStock: Math.max(0, Number(form.minStock) || 0),
       params: Array.isArray(form.params) ? form.params : existing.params || [],
+      images: Array.isArray(form.images) && form.images.length > 0 ? form.images : existing.images || [],
+      lcscUrl: form.lcscUrl || existing.lcscUrl || '',
+      pdfUrl: form.pdfUrl || existing.pdfUrl || '',
       updatedAt: new Date().toISOString(),
     });
     Object.assign(existing, enrichFromCatalog(existing));
@@ -433,10 +570,10 @@ export function upsertSingleItem(form) {
     source: form.source?.trim() || '',
     minStock: Math.max(0, Number(form.minStock) ?? 5),
     orders: [],
-    images: [],
+    images: Array.isArray(form.images) ? form.images : [],
     params: Array.isArray(form.params) ? form.params : [],
-    lcscUrl: code ? `https://so.szlcsc.com/global.html?k=${code}` : '',
-    pdfUrl: '',
+    lcscUrl: form.lcscUrl || (code ? `https://so.szlcsc.com/global.html?k=${code}` : ''),
+    pdfUrl: form.pdfUrl || '',
     updatedAt: new Date().toISOString(),
   });
   state.inventory.unshift(newItem);

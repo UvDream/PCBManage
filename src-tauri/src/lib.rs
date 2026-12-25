@@ -53,6 +53,56 @@ fn save_store(app: tauri::AppHandle, data: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn save_file_with_dialog(default_name: String, data: Vec<u8>) -> Result<Option<String>, String> {
+    let script = r#"on run argv
+    set defaultName to item 1 of argv
+    set targetFile to choose file name with prompt "选择保存位置" default name defaultName
+    return POSIX path of targetFile
+end run"#;
+
+    let output = Command::new("osascript")
+        .args(["-e", script, "--", &default_name])
+        .output()
+        .map_err(|e| format!("打开保存对话框失败: {}", e))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains("-128") || stderr.contains("User canceled") {
+            return Ok(None);
+        }
+        return Err(format!("选择保存位置失败: {}", stderr.trim()));
+    }
+
+    let mut path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if path_str.is_empty() {
+        return Ok(None);
+    }
+
+    if !path_str.to_lowercase().ends_with(".xlsx") {
+        path_str.push_str(".xlsx");
+    }
+
+    fs::write(&path_str, data).map_err(|e| format!("写入文件失败: {}", e))?;
+    Ok(Some(path_str))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("仅支持打开 http/https 链接".to_string());
+    }
+    let status = Command::new("open")
+        .arg(trimmed)
+        .status()
+        .map_err(|e| format!("打开外部链接失败: {}", e))?;
+    if !status.success() {
+        return Err("系统未能打开该链接".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn fetch_lcsc_detail(product_code: String) -> Result<String, String> {
     let code = product_code.trim().to_uppercase();
     if !code.starts_with('C') || !code[1..].chars().all(|c| c.is_ascii_digit()) {
@@ -284,6 +334,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_store,
             save_store,
+            save_file_with_dialog,
+            open_external_url,
             fetch_lcsc_detail,
             search_lcsc_by_keyword,
             list_serial_ports,

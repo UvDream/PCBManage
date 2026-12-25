@@ -251,7 +251,11 @@
           </div>
 
           <div v-if="selectedItem.lcscUrl" class="detail-links">
-            <a :href="selectedItem.lcscUrl" target="_blank" rel="noreferrer" class="link-btn">
+            <a
+              :href="selectedItem.lcscUrl"
+              class="link-btn"
+              @click.prevent="openExternalUrl(selectedItem.lcscUrl)"
+            >
               🔗 在立创商城查看
             </a>
           </div>
@@ -272,6 +276,29 @@
           <button class="close-btn" @click="showModal = false">✕</button>
         </div>
         <div class="modal-body">
+          <div class="lcsc-import-box">
+            <div class="lcsc-import-title">🔗 通过立创 C 编号 / 国际站链接 / 型号 自动录入参数</div>
+            <div class="lcsc-import-row">
+              <input
+                v-model="lcscLinkInput"
+                placeholder="输入 C1591、型号（如 CL10B104KB8NNNC）或 lcsc.com 链接"
+                @keyup.enter="fillFromLcscLink"
+              />
+              <button
+                type="button"
+                class="mini-btn primary"
+                :disabled="isFetchingLcsc"
+                @click="fillFromLcscLink"
+              >
+                {{ isFetchingLcsc ? '获取中...' : '识别并填充' }}
+              </button>
+            </div>
+            <div v-if="lcscFetchTip" class="lcsc-fetch-tip" :class="lcscFetchType">
+              <img v-if="form.images?.length && lcscFetchType === 'ok'" :src="form.images[0]" class="lcsc-fetch-thumb" alt="" />
+              <span>{{ lcscFetchTip }}</span>
+            </div>
+          </div>
+
           <div class="form-grid">
             <label class="form-field">
               <span>立创商品编号 (选填)</span>
@@ -310,7 +337,7 @@
             </label>
             <label class="form-field">
               <span>库存数量 *</span>
-              <input v-model.number="form.quantity" type="number" min="0" />
+              <input ref="qtyInputRef" v-model.number="form.quantity" type="number" min="0" />
             </label>
             <label class="form-field">
               <span>低库存预警值</span>
@@ -344,17 +371,18 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive } from 'vue';
+import { ref, computed, reactive, nextTick } from 'vue';
 import {
   useInventoryStore,
   importOrderItems,
   upsertSingleItem,
   adjustStock,
   deleteInventoryItem,
-  getLcscCatalogInfo,
+  fetchLcscProductByInput,
   enrichInventoryItemFromLcsc,
 } from '../store/inventoryStore.js';
 import { parseLcscExcel } from '../utils/lcscImporter.js';
+import { openExternalUrl } from '../utils/openExternal.js';
 
 defineEmits(['back', 'open-bom-check']);
 
@@ -383,7 +411,16 @@ const form = reactive({
   minStock: 5,
   unitPrice: '',
   params: [],
+  images: [],
+  lcscUrl: '',
+  pdfUrl: '',
 });
+
+const lcscLinkInput = ref('');
+const isFetchingLcsc = ref(false);
+const lcscFetchTip = ref('');
+const lcscFetchType = ref('ok');
+const qtyInputRef = ref(null);
 
 const filterTabs = [
   { key: 'all', label: '全部' },
@@ -451,7 +488,12 @@ function openAddModal() {
     minStock: 5,
     unitPrice: '',
     params: [],
+    images: [],
+    lcscUrl: '',
+    pdfUrl: '',
   });
+  lcscLinkInput.value = '';
+  lcscFetchTip.value = '';
   showModal.value = true;
 }
 
@@ -470,26 +512,66 @@ function openEditModal(item) {
     minStock: item.minStock ?? 5,
     unitPrice: item.unitPrice || '',
     params: (item.params || []).map((p) => ({ name: p.name || p.nameEn || '', value: p.value || '' })),
+    images: Array.isArray(item.images) ? [...item.images] : [],
+    lcscUrl: item.lcscUrl || '',
+    pdfUrl: item.pdfUrl || '',
   });
+  lcscLinkInput.value = item.lcscCode || '';
+  lcscFetchTip.value = '';
   showModal.value = true;
 }
 
-function fillFromCatalog() {
-  const cat = getLcscCatalogInfo(form.lcscCode);
-  if (!cat) {
-    showToast('本地资料库中未找到该 C 编号，可手动填写信息', 'error');
+async function fillFromLcscLink() {
+  const input = lcscLinkInput.value.trim();
+  if (!input) {
+    lcscFetchType.value = 'err';
+    lcscFetchTip.value = '请先粘贴立创商城链接或 C 编号（例如 C1591）';
     return;
   }
-  const d = cat.lcscDetail;
-  if (!form.model) form.model = d.productModel || cat.manufacturerId || '';
-  if (!form.brand) form.brand = d.brandName || cat.manufacturer || '';
-  if (!form.footprint) form.footprint = d.encapStandard || cat.footprint || '';
-  if (!form.category) form.category = d.catalogName || '';
-  if (!form.name) form.name = cat.spec || '';
-  if (form.params.length === 0 && Array.isArray(d.params)) {
-    form.params = d.params.map((p) => ({ name: p.name || p.nameEn || '', value: p.value || '' }));
+  isFetchingLcsc.value = true;
+  lcscFetchTip.value = '';
+  try {
+    const info = await fetchLcscProductByInput(input);
+    form.lcscCode = info.lcscCode || form.lcscCode;
+    form.model = info.model || form.model;
+    form.brand = info.brand || form.brand;
+    form.footprint = info.footprint || form.footprint;
+    form.category = info.category || form.category;
+    form.name = info.name || form.name;
+    form.source = form.source || info.source || '立创商城';
+    if (info.unitPrice) form.unitPrice = info.unitPrice;
+    if (info.images?.length) form.images = info.images;
+    if (info.lcscUrl) form.lcscUrl = info.lcscUrl;
+    if (info.pdfUrl) form.pdfUrl = info.pdfUrl;
+    if (info.params?.length) {
+      form.params = info.params.map((p) => ({ name: p.name || p.nameEn || '', value: p.value || '' }));
+    }
+    lcscFetchType.value = 'ok';
+    lcscFetchTip.value = `已识别 ${info.lcscCode}（${info.model || info.name}），自动填入 ${form.params.length} 项参数。请输入库存数量后保存。`;
+    await nextTick();
+    qtyInputRef.value?.focus();
+    qtyInputRef.value?.select?.();
+  } catch (err) {
+    lcscFetchType.value = 'err';
+    lcscFetchTip.value = err.message || '抓取立创参数失败';
+  } finally {
+    isFetchingLcsc.value = false;
   }
-  showToast(`已从本地资料库匹配 ${form.lcscCode.toUpperCase()} 参数`, 'success');
+}
+
+async function fillFromCatalog() {
+  const input = form.lcscCode.trim();
+  if (!input) {
+    showToast('请先输入立创 C 编号或链接', 'error');
+    return;
+  }
+  lcscLinkInput.value = input;
+  await fillFromLcscLink();
+  if (lcscFetchType.value === 'ok') {
+    showToast(`已匹配 ${form.lcscCode} 参数`, 'success');
+  } else {
+    showToast(lcscFetchTip.value || '未找到该 C 编号资料', 'error');
+  }
 }
 
 function addParamRow() {
@@ -1182,6 +1264,81 @@ function formatTime(iso) {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.lcsc-import-box {
+  padding: 11px 12px;
+  border-radius: 9px;
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lcsc-import-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+
+.lcsc-import-row {
+  display: flex;
+  gap: 8px;
+}
+
+.lcsc-import-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.lcsc-import-row input:focus {
+  border-color: var(--accent);
+}
+
+.mini-btn.primary {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mini-btn.primary:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.lcsc-fetch-tip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.lcsc-fetch-tip.ok {
+  color: #4ade80;
+}
+
+.lcsc-fetch-tip.err {
+  color: #f87171;
+}
+
+.lcsc-fetch-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 5px;
+  object-fit: contain;
+  background: #fff;
+  flex-shrink: 0;
 }
 
 .form-grid {
