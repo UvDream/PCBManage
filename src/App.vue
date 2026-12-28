@@ -403,7 +403,13 @@ const isSameGroupHighlighted = computed(() => {
 
 function selectComponent(comp) {
   selectedComp.value = comp;
-  highlightedIds.value = [];
+  if (!comp) {
+    highlightedIds.value = [];
+    return;
+  }
+  const key = getGroupKey(comp);
+  const sameIds = components.value.filter((c) => getGroupKey(c) === key).map((c) => c.id);
+  highlightedIds.value = sameIds.length > 1 ? sameIds : [];
 }
 
 function handleNewBoard() {
