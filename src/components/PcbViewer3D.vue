@@ -81,6 +81,9 @@ let scene, camera, renderer, controls, animFrameId;
 let boardMatRef = null;
 let traceMatRef = null;
 let selectionRing = null;
+let highlightRingsGroup = null;
+let highlightRingGeo = null;
+let highlightRingMat = null;
 let pin1Marker = null;
 let boardBounds = null;
 const compGroups = new Map(); // id -> THREE.Group
@@ -191,6 +194,26 @@ function updateVisualStates() {
       selectionRing.position.set(pos.x, isBottom ? -1.72 : 0.12, pos.z);
     } else {
       selectionRing.visible = false;
+    }
+  }
+
+  if (highlightRingsGroup) {
+    highlightRingsGroup.clear();
+    if (highlightRingGeo && highlightRingMat) {
+      for (const id of highlightSet) {
+        if (id === props.selectedId) continue;
+        const grp = compGroups.get(id);
+        if (!grp) continue;
+        const box = new THREE.Box3().setFromObject(grp);
+        const pos = box.isEmpty() ? grp.position.clone() : box.getCenter(new THREE.Vector3());
+        const size = box.isEmpty() ? new THREE.Vector3(2, 1, 2) : box.getSize(new THREE.Vector3());
+        const radius = Math.max(1.25, Math.hypot(size.x, size.z) * 0.56);
+        const isBottom = pos.y < -0.5;
+        const ring = new THREE.Mesh(highlightRingGeo, highlightRingMat);
+        ring.position.set(pos.x, isBottom ? -1.72 : 0.12, pos.z);
+        ring.scale.set(radius, 1, radius);
+        highlightRingsGroup.add(ring);
+      }
     }
   }
 
@@ -382,6 +405,18 @@ function initScene() {
   selectionRing.visible = false;
   scene.add(selectionRing);
 
+  // Static rings for same-model highlighted components (no animation)
+  highlightRingGeo = new THREE.RingGeometry(0.84, 1.0, 36);
+  highlightRingGeo.rotateX(-Math.PI / 2);
+  highlightRingMat = new THREE.MeshBasicMaterial({
+    color: '#f59e0b',
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.92,
+  });
+  highlightRingsGroup = new THREE.Group();
+  scene.add(highlightRingsGroup);
+
   // Pin 1 / polarity marker sphere
   const pinGeo = new THREE.SphereGeometry(0.45, 16, 16);
   const pinMat = new THREE.MeshBasicMaterial({
@@ -498,6 +533,9 @@ onBeforeUnmount(() => {
     renderer.domElement.removeEventListener('pointerdown', onPointerDown);
     renderer.domElement.removeEventListener('pointerup', onPointerUp);
   }
+  highlightRingsGroup?.clear();
+  highlightRingGeo?.dispose();
+  highlightRingMat?.dispose();
   controls?.dispose();
   renderer?.dispose();
 });
