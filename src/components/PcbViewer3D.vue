@@ -359,7 +359,8 @@ function initScene() {
         updateVisualStates();
       },
       undefined,
-      () => {
+      (err) => {
+        console.error('加载 3D GLB 模型失败:', props.modelUrl, err);
         addProceduralFallback();
         updateVisualStates();
       }

@@ -264,9 +264,11 @@ const initialSchemeId = SCHEMES.some((s) => s.id === savedScheme) ? savedScheme 
 const activeSchemeId = ref(initialSchemeId);
 const activeBoardId = ref('');
 
-const pcbData = computed(() => {
-  return (SCHEMES.find((s) => s.id === activeSchemeId.value) || SCHEMES[0]).data;
+const activeScheme = computed(() => {
+  return SCHEMES.find((s) => s.id === activeSchemeId.value) || SCHEMES[0];
 });
+
+const pcbData = computed(() => activeScheme.value.data);
 
 const schemeBoards = computed(() => getBoardsForScheme(activeSchemeId.value));
 const schemeOptions = computed(() => SCHEMES.map((s) => ({ label: s.name, value: s.id })));

@@ -157,7 +157,14 @@ async function convertStepToGlb(occt, stepPath, glbPath) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  const stepIdx = args.indexOf('--step');
+  const outIdx = args.indexOf('--out');
   const occt = await occtimportjs();
+  if (stepIdx !== -1 && outIdx !== -1 && args[stepIdx + 1] && args[outIdx + 1]) {
+    await convertStepToGlb(occt, path.resolve(args[stepIdx + 1]), path.resolve(args[outIdx + 1]));
+    return;
+  }
   for (const t of TARGETS) {
     await convertStepToGlb(occt, t.stepPath, t.glbPath);
   }
