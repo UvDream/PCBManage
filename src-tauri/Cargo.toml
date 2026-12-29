@@ -1,5 +1,5 @@
 [package]
-name = "pcb-workbench"
+name = "PCB焊装管家"
 version = "1.0.0"
 description = "PCB 3D Soldering Assistant & Component Inventory Manager"
 authors = ["wangzhongjie"]
