@@ -2,7 +2,10 @@
   <div class="home-shell">
     <div class="home-container">
       <header class="home-header">
-        <div class="brand-pill">桌面端工作台</div>
+        <div class="header-top-meta">
+          <div class="brand-pill">桌面端工作台</div>
+          <UpdateNotice />
+        </div>
         <h1 class="home-title">PCB 焊装管家</h1>
         <p class="home-subtitle">
           三维交互式电路板焊接辅助 + 立创商城订单自动入库与焊接实时扣减库存
@@ -104,6 +107,7 @@
 import { computed } from 'vue';
 import { SCHEMES } from '../data/schemes.js';
 import { useInventoryStore } from '../store/inventoryStore.js';
+import UpdateNotice from './UpdateNotice.vue';
 
 defineEmits(['navigate']);
 
@@ -157,6 +161,14 @@ function formatTime(iso) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.header-top-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .brand-pill {
