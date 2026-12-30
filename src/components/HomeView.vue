@@ -2,10 +2,7 @@
   <div class="home-shell">
     <div class="home-container">
       <header class="home-header">
-        <div class="header-top-meta">
-          <div class="brand-pill">桌面端工作台</div>
-          <UpdateNotice />
-        </div>
+        <div class="brand-pill">桌面端工作台</div>
         <h1 class="home-title">PCB 焊装管家</h1>
         <p class="home-subtitle">
           三维交互式电路板焊接辅助 + 立创商城订单自动入库与焊接实时扣减库存
@@ -99,6 +96,10 @@
           </div>
         </div>
       </section>
+
+      <footer class="home-footer">
+        <UpdateNotice />
+      </footer>
     </div>
   </div>
 </template>
@@ -161,14 +162,6 @@ function formatTime(iso) {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.header-top-meta {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
 }
 
 .brand-pill {
@@ -409,5 +402,12 @@ function formatTime(iso) {
 .log-time {
   color: #64748b;
   flex-shrink: 0;
+}
+
+.home-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding-top: 6px;
 }
 </style>
