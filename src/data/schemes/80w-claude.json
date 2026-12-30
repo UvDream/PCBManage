@@ -15983,10 +15983,10 @@
       "y": 1003.9369999999999,
       "rotation": 90,
       "layer": 1,
-      "manufacturer": "YAGEO(国巨)",
-      "manufacturerId": "RT0603BRD0720KL",
+      "manufacturer": "Viking",
+      "manufacturerId": "AR03BTCX2002",
       "supplier": "LCSC",
-      "supplierId": "C723637",
+      "supplierId": "C319766",
       "other": {
         "Footprint": "R0603",
         "LCSC Part Name": "薄膜电阻 20kΩ ±0.1% 100mW",
@@ -16042,26 +16042,26 @@
           "layer": 1
         }
       ],
-      "resolvedLcscCode": "C723637",
+      "resolvedLcscCode": "C319766",
       "lcscDetail": {
-        "productCode": "C723637",
-        "productId": 768328,
-        "productModel": "RT0603BRD0720KL",
-        "brandName": "YAGEO",
+        "productCode": "C319766",
+        "productId": 300836,
+        "productModel": "AR03BTCX2002",
+        "brandName": "Viking",
         "catalogName": "Chip Resistor - Surface Mount",
         "encapStandard": "0603",
-        "stockNumber": 19220,
-        "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/46d7760c582640714d605308a25a220a.pdf?productCode=C723637",
-        "lcscUrl": "https://item.szlcsc.com/768328.html",
+        "stockNumber": 16920,
+        "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/1a751e5cacd14ca30f43df4722fba38e.pdf?productCode=C319766",
+        "lcscUrl": "https://item.szlcsc.com/300836.html",
         "images": [
-          "/lcsc-images/C723637_0.jpg",
-          "/lcsc-images/C723637_1.jpg",
-          "/lcsc-images/C723637_2.jpg"
+          "/lcsc-images/C319766_0.jpg",
+          "/lcsc-images/C319766_1.jpg",
+          "/lcsc-images/C319766_2.jpg"
         ],
         "remoteImages": [
-          "https://assets.lcsc.com/images/lcsc/900x900/20230131_YAGEO-RT0603BRD0720KL_C723637_front.jpg",
-          "https://assets.lcsc.com/images/lcsc/900x900/20230131_YAGEO-RT0603BRD0720KL_C723637_back.jpg",
-          "https://assets.lcsc.com/images/lcsc/900x900/20230131_YAGEO-RT0603BRD0720KL_C723637_blank.jpg"
+          "https://assets.lcsc.com/images/lcsc/900x900/20181109_Viking-Tech-AR03BTCX2002_C319766_front.jpg",
+          "https://assets.lcsc.com/images/lcsc/900x900/20181109_Viking-Tech-AR03BTCX2002_C319766_back.jpg",
+          "https://assets.lcsc.com/images/lcsc/900x900/20181109_Viking-Tech-AR03BTCX2002_C319766_blank.jpg"
         ],
         "params": [
           {
@@ -16079,7 +16079,7 @@
           {
             "name": "最大工作电压",
             "nameEn": "Voltage Rating",
-            "value": "75V",
+            "value": "-",
             "isMain": true
           },
           {
@@ -16110,22 +16110,22 @@
         "priceTiers": [
           {
             "qty": 20,
-            "price": 0.0322,
+            "price": 0.0368,
             "symbol": "$"
           },
           {
             "qty": 200,
-            "price": 0.0258,
+            "price": 0.0293,
             "symbol": "$"
           },
           {
             "qty": 600,
-            "price": 0.0223,
+            "price": 0.0251,
             "symbol": "$"
           },
           {
             "qty": 5000,
-            "price": 0.0196,
+            "price": 0.0226,
             "symbol": "$"
           }
         ]
