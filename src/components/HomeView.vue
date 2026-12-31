@@ -121,6 +121,7 @@ function logTypeLabel(type) {
     delete: '删除',
     solder_deduct: '焊接扣减',
     solder_restore: '焊接退回',
+    replace: '元件替换',
   };
   return map[type] || '记录';
 }
@@ -372,6 +373,11 @@ function formatTime(iso) {
 .log-badge.delete {
   background: rgba(245, 158, 11, 0.16);
   color: #fbbf24;
+}
+
+.log-badge.replace {
+  background: rgba(168, 85, 247, 0.16);
+  color: #c084fc;
 }
 
 .log-badge.import,

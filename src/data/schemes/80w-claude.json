@@ -17626,10 +17626,10 @@
       "y": 688.9764,
       "rotation": 180,
       "layer": 1,
-      "manufacturer": "Me-TECH(美台高科)",
+      "manufacturer": "RUILON",
       "manufacturerId": "SMBJ18A",
       "supplier": "LCSC",
-      "supplierId": "C501379",
+      "supplierId": "C10212",
       "other": {
         "Footprint": "SMB_L4.6-W3.6-LS5.3-RD",
         "LCSC Part Name": "单向TVS 18V截止 峰值浪涌电流：20.5A",
@@ -17688,32 +17688,32 @@
           "layer": 1
         }
       ],
-      "resolvedLcscCode": "C501379",
+      "resolvedLcscCode": "C10212",
       "lcscDetail": {
-        "productCode": "C501379",
-        "productId": 514131,
+        "productCode": "C10212",
+        "productId": 10752,
         "productModel": "SMBJ18A",
-        "brandName": "Me-TECH",
+        "brandName": "RUILON",
         "catalogName": "TVS Diodes",
-        "encapStandard": "SMB(DO-214AA)",
-        "stockNumber": 0,
-        "pdfUrl": null,
-        "lcscUrl": "https://item.szlcsc.com/514131.html",
+        "encapStandard": "DO-214AA(SMB)",
+        "stockNumber": 2615,
+        "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/4d2bee369b72a460053270baf0629b22.pdf?productCode=C10212",
+        "lcscUrl": "https://item.szlcsc.com/10752.html",
         "images": [
-          "/lcsc-images/C501379_0.jpg",
-          "/lcsc-images/C501379_1.jpg",
-          "/lcsc-images/C501379_2.jpg"
+          "/lcsc-images/C10212_0.jpg",
+          "/lcsc-images/C10212_1.jpg",
+          "/lcsc-images/C10212_2.jpg"
         ],
         "remoteImages": [
-          "https://assets.lcsc.com/images/lcsc/900x900/20230107_Me-TECH-SMBJ18A_C501379_front.jpg",
-          "https://assets.lcsc.com/images/lcsc/900x900/20230107_Me-TECH-SMBJ18A_C501379_back.jpg",
-          "https://assets.lcsc.com/images/lcsc/900x900/20230107_Me-TECH-SMBJ18A_C501379_blank.jpg"
+          "https://assets.lcsc.com/images/lcsc/900x900/20260522_RUILON-SMBJ18A_C10212_front.jpg",
+          "https://assets.lcsc.com/images/lcsc/900x900/20260522_RUILON-SMBJ18A_C10212_back.jpg",
+          "https://assets.lcsc.com/images/lcsc/900x900/20260522_RUILON-SMBJ18A_C10212_blank.jpg"
         ],
         "params": [
           {
             "name": "钳位电压",
             "nameEn": "Clamping Voltage",
-            "value": "29.32V",
+            "value": "29.2V",
             "isMain": true
           },
           {
@@ -17773,23 +17773,23 @@
         ],
         "priceTiers": [
           {
-            "qty": 10,
-            "price": 0.0592,
+            "qty": 5,
+            "price": 0.0859,
             "symbol": "$"
           },
           {
-            "qty": 100,
-            "price": 0.0469,
+            "qty": 50,
+            "price": 0.0672,
             "symbol": "$"
           },
           {
-            "qty": 300,
-            "price": 0.0408,
+            "qty": 150,
+            "price": 0.0579,
             "symbol": "$"
           },
           {
-            "qty": 3000,
-            "price": 0.0336,
+            "qty": 500,
+            "price": 0.0508,
             "symbol": "$"
           }
         ]
@@ -18118,10 +18118,10 @@
       "y": 1575,
       "rotation": 0,
       "layer": 1,
-      "manufacturer": "Nexperia(安世)",
-      "manufacturerId": "PMEG3020ER,115",
+      "manufacturer": "Nexperia",
+      "manufacturerId": "PMEG3020ER-QX",
       "supplier": "LCSC",
-      "supplierId": "C552879",
+      "supplierId": "C5846102",
       "other": {
         "Footprint": "SOD-123_L2.6-W1.7-LS3.5-RD",
         "LCSC Part Name": "电压:30V 电流:2A",
@@ -18178,26 +18178,26 @@
           "layer": 1
         }
       ],
-      "resolvedLcscCode": "C552879",
+      "resolvedLcscCode": "C5846102",
       "lcscDetail": {
-        "productCode": "C552879",
-        "productId": 573876,
-        "productModel": "PMEG3020ER,115",
+        "productCode": "C5846102",
+        "productId": 6777979,
+        "productModel": "PMEG3020ER-QX",
         "brandName": "Nexperia",
         "catalogName": "Single Diodes",
         "encapStandard": "SOD-123W",
-        "stockNumber": 20,
-        "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/357cc715956c332911718a2b42aec85e.pdf?productCode=C552879",
-        "lcscUrl": "https://item.szlcsc.com/573876.html",
+        "stockNumber": 98,
+        "pdfUrl": "https://datasheet.lcsc.com/datasheet/pdf/968cd01889f0ec83679ee43b2326b07f.pdf?productCode=C5846102",
+        "lcscUrl": "https://item.szlcsc.com/6777979.html",
         "images": [
-          "/lcsc-images/C552879_0.jpg",
-          "/lcsc-images/C552879_1.jpg",
-          "/lcsc-images/C552879_2.jpg"
+          "/lcsc-images/C5846102_0.jpg",
+          "/lcsc-images/C5846102_1.jpg",
+          "/lcsc-images/C5846102_2.jpg"
         ],
         "remoteImages": [
-          "https://assets.lcsc.com/images/lcsc/900x900/20230104_Nexperia-PMEG3020ER-115_C552879_front.jpg",
-          "https://assets.lcsc.com/images/lcsc/900x900/20230104_Nexperia-PMEG3020ER-115_C552879_back.jpg",
-          "https://assets.lcsc.com/images/lcsc/900x900/20230104_Nexperia-PMEG3020ER-115_C552879_blank.jpg"
+          "https://assets.lcsc.com/images/lcsc/900x900/20260626_Nexperia-PMEG3020ER-QX_C5846102_front.jpg",
+          "https://assets.lcsc.com/images/lcsc/900x900/20260626_Nexperia-PMEG3020ER-QX_C5846102_back.jpg",
+          "https://assets.lcsc.com/images/lcsc/900x900/20260626_Nexperia-PMEG3020ER-QX_C5846102_blank.jpg"
         ],
         "params": [
           {
@@ -18217,12 +18217,6 @@
             "nameEn": "Voltage - DC Reverse (Vr) (Max)",
             "value": "30V",
             "isMain": true
-          },
-          {
-            "name": "耗散功率(Pd)",
-            "nameEn": "Pd - Power Dissipation",
-            "value": "-",
-            "isMain": false
           },
           {
             "name": "正向压降(Vf)",
@@ -18252,22 +18246,22 @@
         "priceTiers": [
           {
             "qty": 1,
-            "price": 0.3926,
+            "price": 0.6625,
             "symbol": "$"
           },
           {
             "qty": 10,
-            "price": 0.3064,
+            "price": 0.5356,
             "symbol": "$"
           },
           {
             "qty": 30,
-            "price": 0.27,
+            "price": 0.4713,
             "symbol": "$"
           },
           {
             "qty": 100,
-            "price": 0.2236,
+            "price": 0.4071,
             "symbol": "$"
           }
         ]

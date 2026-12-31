@@ -33,6 +33,8 @@ const state = reactive({
   logs: [],
   importedOrders: [],
   boardInstances: [],
+  // 安装演示中的元器件替换记录: { [schemeId]: { [componentId]: { lcscCode, lcscDetail, manufacturer, manufacturerId, fromCode, replacedAt } } }
+  componentReplacements: {},
 });
 
 function isTauriEnv() {
@@ -46,6 +48,7 @@ async function persistStore() {
     logs: state.logs.slice(0, 200),
     importedOrders: state.importedOrders,
     boardInstances: state.boardInstances,
+    componentReplacements: state.componentReplacements,
   });
   try {
     localStorage.setItem(LOCAL_FALLBACK_KEY, payload);
@@ -87,6 +90,9 @@ export async function initInventoryStore() {
     if (Array.isArray(parsed.logs)) state.logs = parsed.logs;
     if (Array.isArray(parsed.importedOrders)) state.importedOrders = parsed.importedOrders;
     if (Array.isArray(parsed.boardInstances)) state.boardInstances = parsed.boardInstances;
+    if (parsed.componentReplacements && typeof parsed.componentReplacements === 'object') {
+      state.componentReplacements = parsed.componentReplacements;
+    }
   } catch {
     // ignore parse error
   }
@@ -636,6 +642,117 @@ export function checkSchemeStockReadiness(schemeData) {
     missingCount: missingItems.length,
     missingItems,
   };
+}
+
+// ---------- 安装演示：元器件替换 ----------
+
+function buildLcscDetailFromApi(r, localImages = []) {
+  const remoteImages = Array.isArray(r.productImages) ? r.productImages.slice(0, 4) : [];
+  return {
+    productCode: r.productCode,
+    productId: r.productId,
+    productModel: r.productModel,
+    brandName: r.brandNameEn,
+    catalogName: r.catalogName,
+    encapStandard: r.encapStandard,
+    stockNumber: r.stockNumber,
+    pdfUrl: r.pdfUrl || null,
+    lcscUrl: r.productId ? `https://item.szlcsc.com/${r.productId}.html` : `https://so.szlcsc.com/global.html?k=${r.productCode}`,
+    images: localImages.length ? localImages : remoteImages,
+    remoteImages,
+    params: Array.isArray(r.paramVOList)
+      ? r.paramVOList.map((p) => ({
+          name: p.paramName || p.paramNameEn,
+          nameEn: p.paramNameEn,
+          value: p.paramValue || p.paramValueEn,
+          isMain: Boolean(p.isMain),
+        }))
+      : [],
+    priceTiers: Array.isArray(r.productPriceList)
+      ? r.productPriceList.slice(0, 4).map((p) => ({
+          qty: p.ladder,
+          price: p.currencyPrice ?? p.productPrice,
+          symbol: p.currencySymbol || '$',
+        }))
+      : [],
+  };
+}
+
+// 查询立创编号详情：优先内置方案数据，其次立创接口，最后仅返回本地图片
+export async function lookupLcscDetail(code) {
+  const c = String(code || '').trim().toUpperCase();
+  if (!/^C\d+$/.test(c)) throw new Error('请输入有效的立创编号，例如 C10212');
+  const cat = getLcscCatalogInfo(c);
+  if (cat?.lcscDetail) return cat.lcscDetail;
+
+  let json = null;
+  try {
+    if (isTauriEnv()) {
+      json = JSON.parse(await invoke('fetch_lcsc_detail', { productCode: c }));
+    } else {
+      const res = await fetch(`https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=${c}`);
+      if (res.ok) json = await res.json();
+    }
+  } catch (err) {
+    console.warn(`查询 ${c} 立创详情失败:`, err);
+  }
+  const localImages = await checkLocalLcscImages(c);
+  if (json?.code === 200 && json.result) return buildLcscDetailFromApi(json.result, localImages);
+  if (localImages.length) {
+    return { productCode: c, images: localImages, params: [], lcscUrl: `https://so.szlcsc.com/global.html?k=${c}` };
+  }
+  throw new Error(`未查询到 ${c} 的立创商城信息（请检查编号或网络）`);
+}
+
+export function getSchemeReplacements(schemeId) {
+  return state.componentReplacements[schemeId] || {};
+}
+
+export function replaceSchemeComponents(schemeId, comps, detail) {
+  if (!comps?.length || !detail?.productCode) return 0;
+  const map = state.componentReplacements[schemeId] || (state.componentReplacements[schemeId] = {});
+  const code = detail.productCode.toUpperCase();
+  const fromCode = comps[0].resolvedLcscCode || '';
+  for (const comp of comps) {
+    const prev = map[comp.id];
+    map[comp.id] = {
+      lcscCode: code,
+      lcscDetail: detail,
+      manufacturer: detail.brandName || '',
+      manufacturerId: detail.productModel || '',
+      // 保留最初的原始编号，连续替换时仍能追溯
+      fromCode: prev?.fromCode || comp.originalLcscCode || comp.resolvedLcscCode || '',
+      replacedAt: new Date().toISOString(),
+    };
+  }
+  addLog({
+    type: 'replace',
+    title: `元器件替换 ${fromCode || '-'} → ${code}`,
+    detail: `${comps.map((c) => c.designator).join(', ')}（${detail.brandName || ''} ${detail.productModel || ''}）`,
+  });
+  scheduleSave();
+  return comps.length;
+}
+
+export function restoreSchemeComponents(schemeId, comps) {
+  const map = state.componentReplacements[schemeId];
+  if (!map) return 0;
+  let count = 0;
+  for (const comp of comps) {
+    if (map[comp.id]) {
+      delete map[comp.id];
+      count++;
+    }
+  }
+  if (count) {
+    addLog({
+      type: 'replace',
+      title: '恢复原始元器件',
+      detail: comps.map((c) => c.designator).join(', '),
+    });
+    scheduleSave();
+  }
+  return count;
 }
 
 export function useInventoryStore() {

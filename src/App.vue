@@ -96,17 +96,20 @@
         </div>
       </div>
 
-      <div class="comp-list">
+      <div ref="compListRef" class="comp-list">
         <div
           v-for="comp in filteredComponents"
           :key="comp.id"
+          :data-comp-id="comp.id"
           class="comp-item"
           :class="{
             selected: selectedComp?.id === comp.id,
             highlighted: highlightedIds.includes(comp.id),
+            same: autoSameIds.includes(comp.id) && !highlightedIds.includes(comp.id),
             soldered: solderedSet.has(comp.id),
           }"
           @click="selectComponent(comp)"
+          @contextmenu.prevent="openContextMenu($event, comp)"
         >
           <button
             class="check-circle"
@@ -129,6 +132,11 @@
               <span v-if="getCompStock(comp) !== null" class="item-stock" :class="{ zero: getCompStock(comp) === 0 }">
                 余 {{ getCompStock(comp) }}
               </span>
+              <span
+                v-if="comp.replacedFrom !== undefined"
+                class="item-replaced"
+                :title="`已替换：原 ${comp.replacedFrom || '无编号'} → ${comp.resolvedLcscCode}`"
+              >换</span>
               <span v-if="comp.resolvedLcscCode" class="item-lcsc">{{ comp.resolvedLcscCode }}</span>
             </div>
             <div class="item-sub">
@@ -144,8 +152,10 @@
       <PcbViewer3D
         :key="activeSchemeId"
         :pcb-data="pcbData"
-        :selected-id="selectedComp?.id || null"
+        :components="components"
+        :selected-id="selectedId"
         :highlighted-ids="highlightedIds"
+        :same-ids="autoSameIds"
         :soldered-ids="solderedIds"
         @select="selectComponent"
       />
@@ -164,12 +174,78 @@
       @highlight-same="toggleHighlightSame"
       @solder-same="handleBatchSolderSame"
     />
+
+    <!-- 右键菜单 -->
+    <div
+      v-if="ctxMenu"
+      class="ctx-menu"
+      :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+      @click.stop
+      @contextmenu.prevent
+    >
+      <div class="ctx-title">{{ ctxMenu.comp.designator || ctxMenu.comp.name }} · {{ ctxMenu.comp.resolvedLcscCode || '无编号' }}</div>
+      <button class="ctx-item" @click="openReplaceDialog(ctxMenu.comp)">🔁 替换元器件…</button>
+      <button
+        v-if="ctxMenu.comp.replacedFrom !== undefined"
+        class="ctx-item"
+        @click="handleRestore(ctxMenu.comp)"
+      >
+        ↩ 恢复原始（{{ ctxMenu.comp.replacedFrom || '无编号' }}）
+      </button>
+    </div>
+
+    <!-- 替换对话框 -->
+    <div v-if="replaceDlg" class="dlg-mask" @click.self="closeReplaceDialog">
+      <div class="dlg">
+        <div class="dlg-head">
+          <span>替换元器件</span>
+          <button class="dlg-close" @click="closeReplaceDialog">✕</button>
+        </div>
+        <div class="dlg-body">
+          <div class="dlg-cur">
+            当前：<b>{{ replaceDlg.comp.designator }}</b>
+            <span class="item-lcsc">{{ replaceDlg.comp.resolvedLcscCode || '无编号' }}</span>
+            <span class="dlg-sub">{{ replaceDlg.comp.manufacturerId || replaceDlg.comp.name }} · {{ replaceDlg.comp.footprint }}</span>
+          </div>
+          <div class="dlg-row">
+            <input
+              ref="replaceInputRef"
+              v-model="replaceDlg.code"
+              class="search-input"
+              placeholder="输入新的立创编号，例如 C10212"
+              @keydown.enter="replaceDlg.detail ? confirmReplace() : queryReplaceCode()"
+            />
+            <button class="board-mini-btn" :disabled="replaceDlg.loading" @click="queryReplaceCode">
+              {{ replaceDlg.loading ? '查询中…' : '查询' }}
+            </button>
+          </div>
+          <div v-if="replaceDlg.error" class="dlg-error">{{ replaceDlg.error }}</div>
+          <div v-if="replaceDlg.detail" class="dlg-preview">
+            <img v-if="replaceDlg.detail.images?.[0]" :src="replaceDlg.detail.images[0]" alt="" />
+            <div class="dlg-preview-info">
+              <div><b>{{ replaceDlg.detail.productCode }}</b> {{ replaceDlg.detail.productModel || '' }}</div>
+              <div class="dlg-sub">{{ replaceDlg.detail.brandName || '-' }} · {{ replaceDlg.detail.encapStandard || '-' }}</div>
+              <div class="dlg-sub">{{ replaceDlg.detail.catalogName || '' }}</div>
+            </div>
+          </div>
+          <label v-if="replaceDlgSameComps.length > 1" class="dlg-check">
+            <input v-model="replaceDlg.applyAll" type="checkbox" />
+            同时替换同型号全部 {{ replaceDlgSameComps.length }} 个（{{ replaceDlgSameComps.map((c) => c.designator).join('、') }}）
+          </label>
+          <div class="dlg-hint">替换只影响安装演示与库存匹配，已焊接的元器件不会自动调整库存。EDA 工程请自行同步修改。</div>
+        </div>
+        <div class="dlg-foot">
+          <button class="board-mini-btn" @click="closeReplaceDialog">取消</button>
+          <button class="board-mini-btn done" :disabled="!replaceDlg.detail" @click="confirmReplace">确认替换</button>
+        </div>
+      </div>
+    </div>
   </div>
   </n-config-provider>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { NConfigProvider, NSelect, darkTheme } from 'naive-ui';
 import { SCHEMES } from './data/schemes.js';
 import HomeView from './components/HomeView.vue';
@@ -188,6 +264,10 @@ import {
   toggleBoardComponentSoldered,
   batchSolderSameGroup,
   checkSchemeStockReadiness,
+  getSchemeReplacements,
+  replaceSchemeComponents,
+  restoreSchemeComponents,
+  lookupLcscDetail,
 } from './store/inventoryStore.js';
 import { getComponentPolarityInfo } from './utils/polarityHelper.js';
 
@@ -269,14 +349,33 @@ const activeBoard = computed(() => {
   return schemeBoards.value.find((b) => b.id === activeBoardId.value) || schemeBoards.value[0] || null;
 });
 
-const components = computed(() => pcbData.value.components || []);
-const selectedComp = ref(null);
+// 应用用户在安装演示中做的元器件替换（原始数据不变，替换记录存于本地存储）
+const components = computed(() => {
+  const repl = getSchemeReplacements(activeSchemeId.value);
+  return (pcbData.value.components || []).map((c) => {
+    const r = repl[c.id];
+    if (!r) return c;
+    return {
+      ...c,
+      resolvedLcscCode: r.lcscCode,
+      supplierId: r.lcscCode,
+      lcscDetail: r.lcscDetail,
+      manufacturer: r.manufacturer || c.manufacturer,
+      manufacturerId: r.manufacturerId || c.manufacturerId,
+      orderInfo: undefined,
+      replacedFrom: r.fromCode,
+    };
+  });
+});
+const componentsById = computed(() => new Map(components.value.map((c) => [c.id, c])));
+const selectedId = ref(null);
+const selectedComp = computed(() => (selectedId.value ? componentsById.value.get(selectedId.value) || null : null));
 const searchQuery = ref('');
 const activeFilter = ref('all');
 const solderedIds = computed(() => activeBoard.value?.solderedIds || []);
 const highlightedIds = ref([]);
 
-const readiness = computed(() => checkSchemeStockReadiness(pcbData.value));
+const readiness = computed(() => checkSchemeStockReadiness({ components: components.value }));
 const readinessTooltip = computed(() => {
   if (readiness.value.ready) return '当前库存足够焊接一整块该方案电路板';
   return '缺料清单：\n' + readiness.value.missingItems.slice(0, 6).map((m) => `${m.name}: 需 ${m.need} / 现有 ${m.have}`).join('\n');
@@ -292,7 +391,7 @@ onMounted(async () => {
 
 watch(activeSchemeId, (newId) => {
   localStorage.setItem(SCHEME_STORAGE_KEY, newId);
-  selectedComp.value = null;
+  selectedId.value = null;
   highlightedIds.value = [];
   searchQuery.value = '';
   const boards = getBoardsForScheme(newId);
@@ -301,7 +400,7 @@ watch(activeSchemeId, (newId) => {
 });
 
 watch(activeBoardId, () => {
-  selectedComp.value = null;
+  selectedId.value = null;
   highlightedIds.value = [];
 });
 
@@ -352,14 +451,117 @@ const selectedSameIds = computed(() => {
   return components.value.filter((c) => getGroupKey(c) === key).map((c) => c.id);
 });
 
+// 点击元器件时自动以另一种颜色高亮板上其他同型号元器件（不含自身）
+const autoSameIds = computed(() => {
+  if (!selectedComp.value) return [];
+  return selectedSameIds.value.filter((id) => id !== selectedComp.value.id);
+});
+
 const isSameGroupHighlighted = computed(() => {
   if (!selectedSameIds.value.length || !highlightedIds.value.length) return false;
   return selectedSameIds.value.every((id) => highlightedIds.value.includes(id));
 });
 
 function selectComponent(comp) {
-  selectedComp.value = comp;
+  selectedId.value = comp?.id || null;
   highlightedIds.value = [];
+}
+
+// 选中元器件后，左侧列表自动滚动到该项
+const compListRef = ref(null);
+watch(selectedId, async (id) => {
+  if (!id) return;
+  await nextTick();
+  const el = compListRef.value?.querySelector(`[data-comp-id="${CSS.escape(id)}"]`);
+  el?.scrollIntoView({ block: 'nearest' });
+});
+
+// ---------- 右键菜单 & 替换 ----------
+const ctxMenu = ref(null);
+const replaceDlg = ref(null);
+const replaceInputRef = ref(null);
+
+function openContextMenu(e, comp) {
+  const menuW = 230;
+  const menuH = 110;
+  ctxMenu.value = {
+    comp,
+    x: Math.min(e.clientX, window.innerWidth - menuW - 8),
+    y: Math.min(e.clientY, window.innerHeight - menuH - 8),
+  };
+}
+
+function closeContextMenu() {
+  ctxMenu.value = null;
+}
+
+function onGlobalKeydown(e) {
+  if (e.key !== 'Escape') return;
+  if (replaceDlg.value) closeReplaceDialog();
+  else closeContextMenu();
+}
+
+onMounted(() => {
+  window.addEventListener('click', closeContextMenu);
+  window.addEventListener('keydown', onGlobalKeydown);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('click', closeContextMenu);
+  window.removeEventListener('keydown', onGlobalKeydown);
+});
+
+const replaceDlgSameComps = computed(() => {
+  if (!replaceDlg.value) return [];
+  const key = getGroupKey(replaceDlg.value.comp);
+  return components.value.filter((c) => getGroupKey(c) === key);
+});
+
+async function openReplaceDialog(comp) {
+  closeContextMenu();
+  replaceDlg.value = { comp, code: '', detail: null, loading: false, error: '', applyAll: true };
+  await nextTick();
+  replaceInputRef.value?.focus();
+}
+
+function closeReplaceDialog() {
+  replaceDlg.value = null;
+}
+
+async function queryReplaceCode() {
+  const dlg = replaceDlg.value;
+  if (!dlg || dlg.loading) return;
+  const code = dlg.code.trim().toUpperCase();
+  dlg.error = '';
+  dlg.detail = null;
+  if (code && code === (dlg.comp.resolvedLcscCode || '').toUpperCase()) {
+    dlg.error = '新编号与当前编号相同';
+    return;
+  }
+  dlg.loading = true;
+  try {
+    const detail = await lookupLcscDetail(code);
+    if (replaceDlg.value === dlg) dlg.detail = detail;
+  } catch (err) {
+    if (replaceDlg.value === dlg) dlg.error = err.message || String(err);
+  } finally {
+    dlg.loading = false;
+  }
+}
+
+function confirmReplace() {
+  const dlg = replaceDlg.value;
+  if (!dlg?.detail) return;
+  const targets = dlg.applyAll ? replaceDlgSameComps.value : [dlg.comp];
+  const fromCode = dlg.comp.resolvedLcscCode || '无编号';
+  const n = replaceSchemeComponents(activeSchemeId.value, targets, dlg.detail);
+  closeReplaceDialog();
+  showSolderToast(`🔁 已替换 ${n} 个：${fromCode} → ${dlg.detail.productCode}`);
+}
+
+function handleRestore(comp) {
+  closeContextMenu();
+  const n = restoreSchemeComponents(activeSchemeId.value, [comp]);
+  if (n) showSolderToast(`↩ ${comp.designator} 已恢复为 ${comp.replacedFrom || '原始元器件'}`);
 }
 
 function handleNewBoard() {
@@ -695,6 +897,11 @@ function toggleHighlightSame(comp) {
   border-color: rgba(56, 189, 248, 0.5);
 }
 
+.comp-item.same {
+  border-color: rgba(168, 85, 247, 0.6);
+  background: rgba(168, 85, 247, 0.1);
+}
+
 .comp-item.highlighted {
   border-color: rgba(245, 158, 11, 0.65);
   background: rgba(245, 158, 11, 0.1);
@@ -744,6 +951,15 @@ function toggleHighlightSame(comp) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.item-replaced {
+  font-size: 10px;
+  color: #c084fc;
+  background: rgba(168, 85, 247, 0.16);
+  padding: 1px 5px;
+  border-radius: 4px;
+  flex-shrink: 0;
 }
 
 .item-lcsc {
@@ -821,5 +1037,155 @@ function toggleHighlightSame(comp) {
   font-weight: 600;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   pointer-events: none;
+}
+.ctx-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 210px;
+  padding: 6px;
+  border-radius: 9px;
+  background: #1a2234;
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+.ctx-title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+
+.ctx-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ctx-item:hover {
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.dlg-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.dlg {
+  width: 440px;
+  max-width: calc(100vw - 32px);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  color: var(--text-primary);
+}
+
+.dlg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+}
+
+.dlg-close {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.dlg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  font-size: 13px;
+}
+
+.dlg-cur {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dlg-sub {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.dlg-row {
+  display: flex;
+  gap: 8px;
+}
+
+.dlg-row .search-input {
+  flex: 1;
+}
+
+.dlg-error {
+  color: #f87171;
+  font-size: 12px;
+}
+
+.dlg-preview {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.dlg-preview img {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.dlg-preview-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dlg-check {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dlg-hint {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.dlg-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 14px;
 }
 </style>

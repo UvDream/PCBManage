@@ -123,7 +123,7 @@ async function resolveLcscCode(comp) {
   return null;
 }
 
-async function fetchLcscDetail(lcscCode) {
+export async function fetchLcscDetail(lcscCode) {
   try {
     const json = await fetchJson(`https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=${encodeURIComponent(lcscCode)}`);
     if (!json || json.code !== 200 || !json.result) return null;
@@ -349,7 +349,10 @@ async function main() {
   console.log(`已保存完整 PCB + 立创商城数据至: ${OUT_DATA_PATH}`);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// 仅在直接运行本脚本时执行同步（被其他脚本 import 复用 fetchLcscDetail 时不执行）
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

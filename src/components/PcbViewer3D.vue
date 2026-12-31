@@ -55,8 +55,11 @@ import { getComponentPolarityInfo } from '../utils/polarityHelper.js';
 
 const props = defineProps({
   pcbData: { type: Object, required: true },
+  // 已应用替换记录的元器件列表（用于悬停提示 / 极性标记显示最新编号）
+  components: { type: Array, default: null },
   selectedId: { type: String, default: null },
   highlightedIds: { type: Array, default: () => [] },
+  sameIds: { type: Array, default: () => [] },
   solderedIds: { type: Array, default: () => [] },
 });
 
@@ -79,6 +82,22 @@ let scene, camera, renderer, controls, animFrameId;
 let boardMatRef = null;
 let traceMatRef = null;
 let selectionRing = null;
+// 同型号元器件的静态圆圈（颜色不同、无动画）
+let sameRingMat = null;
+const sameRings = [];
+const sameRingGeoCache = new Map(); // componentId -> RingGeometry（按元器件尺寸贴合）
+
+function getSameRingGeo(id, grp) {
+  let geo = sameRingGeoCache.get(id);
+  if (geo) return geo;
+  const size = new THREE.Box3().setFromObject(grp).getSize(new THREE.Vector3());
+  const half = Math.max(size.x, size.z) / 2;
+  const outer = (Number.isFinite(half) ? half : 1) + 0.35;
+  geo = new THREE.RingGeometry(Math.max(outer - 0.22, 0.1), outer, 32);
+  geo.rotateX(-Math.PI / 2);
+  sameRingGeoCache.set(id, geo);
+  return geo;
+}
 let pin1Marker = null;
 let boardBounds = null;
 const compGroups = new Map(); // id -> THREE.Group
@@ -123,10 +142,12 @@ function focusOnComponent(id) {
 function updateVisualStates() {
   const solderedSet = new Set(props.solderedIds);
   const highlightSet = new Set(props.highlightedIds);
+  const sameSet = new Set(props.sameIds);
 
   for (const [id, grp] of compGroups.entries()) {
     const isSelected = id === props.selectedId;
     const isHighlighted = highlightSet.has(id);
+    const isSame = sameSet.has(id);
     const isSoldered = solderedSet.has(id);
     const isHovered = hoveredComp.value?.id === id;
 
@@ -150,6 +171,9 @@ function updateVisualStates() {
           } else if (isHighlighted) {
             m.emissive.set('#f59e0b');
             m.emissiveIntensity = 0.55;
+          } else if (isSame) {
+            m.emissive.set('#a855f7');
+            m.emissiveIntensity = 0.55;
           } else if (isHovered) {
             m.emissive.set('#38bdf8');
             m.emissiveIntensity = 0.35;
@@ -161,7 +185,7 @@ function updateVisualStates() {
             m.emissiveIntensity = orig.emissiveIntensity;
           }
         }
-        if (isSoldered && !isSelected && !isHighlighted) {
+        if (isSoldered && !isSelected && !isHighlighted && !isSame) {
           m.transparent = true;
           m.opacity = 0.45;
         } else {
@@ -181,6 +205,28 @@ function updateVisualStates() {
     } else {
       selectionRing.visible = false;
     }
+  }
+
+  if (sameRingMat) {
+    const ids = props.sameIds.filter((id) => id !== props.selectedId && compGroups.has(id));
+    while (sameRings.length < ids.length) {
+      const ring = new THREE.Mesh(undefined, sameRingMat);
+      ring.visible = false;
+      scene.add(ring);
+      sameRings.push(ring);
+    }
+    sameRings.forEach((ring, i) => {
+      const id = i < ids.length ? ids[i] : null;
+      const grp = id ? compGroups.get(id) : null;
+      if (grp) {
+        ring.geometry = getSameRingGeo(id, grp);
+        const isBottom = grp.position.y < -0.5;
+        ring.position.set(grp.position.x, isBottom ? -1.72 : 0.12, grp.position.z);
+        ring.visible = true;
+      } else {
+        ring.visible = false;
+      }
+    });
   }
 
   if (pin1Marker && boardBounds) {
@@ -262,7 +308,7 @@ function initScene() {
   scene.add(boardGroup);
 
   // Build Components
-  for (const comp of props.pcbData.components || []) {
+  for (const comp of props.components || props.pcbData.components || []) {
     compMap.set(comp.id, comp);
     const meshGroup = buildComponentMesh(comp, bounds);
     compGroups.set(comp.id, meshGroup);
@@ -281,6 +327,14 @@ function initScene() {
   selectionRing = new THREE.Mesh(ringGeo, ringMat);
   selectionRing.visible = false;
   scene.add(selectionRing);
+
+  // 同型号圆圈：按元器件尺寸贴合，紫色细圈，不做脉动动画
+  sameRingMat = new THREE.MeshBasicMaterial({
+    color: '#a855f7',
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.85,
+  });
 
   // Pin 1 / polarity marker sphere
   const pinGeo = new THREE.SphereGeometry(0.45, 16, 16);
@@ -382,7 +436,15 @@ watch(() => props.selectedId, (newId) => {
   if (newId) focusOnComponent(newId);
 });
 
-watch(() => [props.highlightedIds, props.solderedIds], () => {
+watch(() => props.components, (list) => {
+  if (!list) return;
+  for (const c of list) {
+    if (compMap.has(c.id)) compMap.set(c.id, c);
+  }
+  if (hoveredComp.value) hoveredComp.value = compMap.get(hoveredComp.value.id) || null;
+});
+
+watch(() => [props.highlightedIds, props.sameIds, props.solderedIds], () => {
   updateVisualStates();
 }, { deep: true });
 
@@ -399,6 +461,8 @@ onBeforeUnmount(() => {
     renderer.domElement.removeEventListener('pointerup', onPointerUp);
   }
   controls?.dispose();
+  sameRingMat?.dispose();
+  sameRingGeoCache.forEach((g) => g.dispose());
   renderer?.dispose();
 });
 </script>
