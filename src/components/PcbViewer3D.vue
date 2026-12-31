@@ -57,6 +57,8 @@ import { getComponentPolarityInfo } from '../utils/polarityHelper.js';
 const props = defineProps({
   pcbData: { type: Object, required: true },
   modelUrl: { type: String, default: '' },
+  // 已应用替换记录的元器件列表（用于悬停提示 / 极性标记显示最新编号）
+  components: { type: Array, default: null },
   selectedId: { type: String, default: null },
   highlightedIds: { type: Array, default: () => [] },
   solderedIds: { type: Array, default: () => [] },
@@ -297,7 +299,7 @@ function initScene() {
 
   // Build Components (prefer real EDA-exported GLB model, fallback to procedural meshes)
   const compsByDesignator = new Map();
-  for (const comp of props.pcbData.components || []) {
+  for (const comp of props.components || props.pcbData.components || []) {
     compMap.set(comp.id, comp);
     if (comp.designator) {
       const key = comp.designator.trim();
@@ -307,7 +309,7 @@ function initScene() {
   }
 
   const addProceduralFallback = (excludeSet = new Set()) => {
-    for (const comp of props.pcbData.components || []) {
+    for (const comp of props.components || props.pcbData.components || []) {
       if (excludeSet.has(comp.id)) continue;
       const meshGroup = buildComponentMesh(comp, bounds);
       compGroups.set(comp.id, meshGroup);
@@ -515,6 +517,15 @@ function onResize() {
 watch(() => props.selectedId, (newId) => {
   updateVisualStates();
   if (newId) focusOnComponent(newId);
+});
+
+watch(() => props.components, (list) => {
+  if (!list) return;
+  for (const c of list) {
+    if (compMap.has(c.id)) compMap.set(c.id, c);
+  }
+  if (hoveredComp.value) hoveredComp.value = compMap.get(hoveredComp.value.id) || null;
+  updateVisualStates();
 });
 
 watch(() => [props.highlightedIds, props.solderedIds], () => {
