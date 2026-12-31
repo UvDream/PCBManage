@@ -17,10 +17,10 @@ jobs:
         include:
           - platform: macos-latest
             rust_target: aarch64-apple-darwin
-            args: --target aarch64-apple-darwin --bundles app,dmg,updater --config '{"bundle":{"createUpdaterArtifacts":true}}'
+            args: --target aarch64-apple-darwin --bundles app,dmg
           - platform: windows-latest
             rust_target: x86_64-pc-windows-msvc
-            args: --target x86_64-pc-windows-msvc --bundles nsis,updater --config '{"bundle":{"createUpdaterArtifacts":true}}'
+            args: --target x86_64-pc-windows-msvc --bundles nsis
 
     runs-on: ${{ matrix.platform }}
 
@@ -62,9 +62,72 @@ jobs:
           releaseName: PCB 焊装管家 v__VERSION__
           releaseBody: |
             自动构建发布的版本（macOS Apple Silicon + Windows x64），支持应用内检查并一键安装更新。
-            安装说明：macOS 下载 `.dmg` 拖入「应用程序」目录；Windows 下载 `.exe` 或 `.msi` 安装包运行。已安装旧版本的用户可直接在应用首页底部点击「检查更新」自动更新。
+            安装说明：macOS 下载 `.dmg` 拖入「应用程序」目录；Windows 下载 `.exe` 安装包运行。已安装旧版本的用户可直接在应用首页底部点击「检查更新」自动更新。
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
-          uploadUpdaterJson: true
-          updaterJsonPreferNsis: true
+          includeUpdaterJson: false
+
+  publish-latest-json:
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate and upload latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execFileSync } = require("child_process");
+
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const version = pkg.version;
+            const tag = `v${version}`;
+            const repo = process.env.GITHUB_REPOSITORY;
+
+            const relRaw = execFileSync("gh", ["release", "view", tag, "-R", repo, "--json", "assets,body,publishedAt"], { encoding: "utf8" });
+            const rel = JSON.parse(relRaw);
+
+            fs.mkdirSync("tmp-sigs", { recursive: true });
+            execFileSync("gh", ["release", "download", tag, "-R", repo, "-p", "*.sig", "-D", "tmp-sigs", "--clobber"], { stdio: "inherit" });
+
+            const findAsset = (suffix) => rel.assets.find((a) => a.name.endsWith(suffix));
+            const readSig = (name) => fs.readFileSync(`tmp-sigs/${name}`, "utf8").trim();
+
+            const platforms = {};
+            const macApp = findAsset("_aarch64.app.tar.gz");
+            const macSig = findAsset("_aarch64.app.tar.gz.sig");
+            if (macApp && macSig) {
+              platforms["darwin-aarch64"] = {
+                signature: readSig(macSig.name),
+                url: macApp.url,
+              };
+            }
+
+            const winExe = findAsset("_x64-setup.exe");
+            const winSig = findAsset("_x64-setup.exe.sig");
+            if (winExe && winSig) {
+              platforms["windows-x86_64"] = {
+                signature: readSig(winSig.name),
+                url: winExe.url,
+              };
+            }
+
+            if (Object.keys(platforms).length === 0) {
+              throw new Error("未找到任何可用的更新包与签名文件");
+            }
+
+            const latest = {
+              version,
+              notes: (rel.body || "").trim(),
+              pub_date: rel.publishedAt || new Date().toISOString(),
+              platforms,
+            };
+
+            fs.writeFileSync("latest.json", JSON.stringify(latest, null, 2) + "\n");
+            console.log("Generated latest.json:", JSON.stringify(latest, null, 2));
+            execFileSync("gh", ["release", "upload", tag, "-R", repo, "latest.json", "--clobber"], { stdio: "inherit" });
+          '
