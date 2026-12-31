@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "sync-pcb": "node scripts/extract-pcb.mjs",
     "convert-3d": "node scripts/step-to-glb.mjs",
-    "tauri": "tauri dev"
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
