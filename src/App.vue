@@ -101,6 +101,7 @@
         <div
           v-for="comp in filteredComponents"
           :key="comp.id"
+          :ref="(el) => setCompItemRef(comp.id, el)"
           class="comp-item"
           :class="{
             selected: selectedComp?.id === comp.id,
@@ -180,7 +181,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, nextTick } from 'vue';
 import { NConfigProvider, NSelect, darkTheme } from 'naive-ui';
 import { SCHEMES } from './data/schemes.js';
 import HomeView from './components/HomeView.vue';
@@ -288,6 +289,20 @@ const searchQuery = ref('');
 const activeFilter = ref('all');
 const solderedIds = computed(() => activeBoard.value?.solderedIds || []);
 const highlightedIds = ref([]);
+const compItemRefs = new Map();
+
+function setCompItemRef(id, el) {
+  if (el) compItemRefs.set(id, el);
+  else compItemRefs.delete(id);
+}
+
+async function scrollSelectedCompIntoView(comp) {
+  if (!comp) return;
+  await nextTick();
+  requestAnimationFrame(() => {
+    compItemRefs.get(comp.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+}
 
 const readiness = computed(() => checkSchemeStockReadiness(pcbData.value));
 const missingMap = computed(() => new Map(readiness.value.missingItems.map((m) => [m.key, m])));
@@ -407,6 +422,11 @@ function selectComponent(comp) {
     highlightedIds.value = [];
     return;
   }
+  if (!filteredComponents.value.some((item) => item.id === comp.id)) {
+    searchQuery.value = '';
+    activeFilter.value = 'all';
+  }
+  scrollSelectedCompIntoView(comp);
   const key = getGroupKey(comp);
   const sameIds = components.value.filter((c) => getGroupKey(c) === key).map((c) => c.id);
   highlightedIds.value = sameIds.length > 1 ? sameIds : [];
