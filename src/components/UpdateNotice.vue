@@ -46,7 +46,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, shallowRef, computed, onMounted } from 'vue';
 import { getVersion } from '@tauri-apps/api/app';
 import { check } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
@@ -56,7 +56,8 @@ const isTauri = typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNAL
 const currentVersion = ref('');
 const checking = ref(false);
 const installing = ref(false);
-const availableUpdate = ref(null);
+const availableUpdate = shallowRef(null);
+let rawUpdate = null;
 const showModal = ref(false);
 const statusMsg = ref('');
 const statusType = ref('info');
@@ -89,7 +90,11 @@ async function checkForUpdates(manual = false) {
   try {
     const update = await check();
     if (update) {
-      availableUpdate.value = update;
+      rawUpdate = update;
+      availableUpdate.value = {
+        version: update.version,
+        body: update.body,
+      };
       if (manual) showModal.value = true;
     } else if (manual) {
       showTempStatus(`当前已是最新版本 (v${currentVersion.value})`, 'ok');
@@ -107,13 +112,13 @@ async function checkForUpdates(manual = false) {
 }
 
 async function installUpdate() {
-  if (!availableUpdate.value || installing.value) return;
+  if (!rawUpdate || installing.value) return;
   installing.value = true;
   errorMsg.value = '';
   downloadedBytes.value = 0;
   totalBytes.value = 0;
   try {
-    await availableUpdate.value.downloadAndInstall((event) => {
+    await rawUpdate.downloadAndInstall((event) => {
       if (event.event === 'Started') {
         totalBytes.value = event.data.contentLength || 0;
       } else if (event.event === 'Progress') {
