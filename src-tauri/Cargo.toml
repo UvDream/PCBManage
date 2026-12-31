@@ -1,6 +1,6 @@
 [package]
 name = "PCB焊装管家"
-version = "1.0.1"
+version = "1.0.2"
 description = "PCB 3D Soldering Assistant & Component Inventory Manager"
 authors = ["wangzhongjie"]
 edition = "2021"
