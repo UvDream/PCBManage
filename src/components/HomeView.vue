@@ -96,6 +96,10 @@
           </div>
         </div>
       </section>
+
+      <footer class="home-footer">
+        <UpdateNotice />
+      </footer>
     </div>
   </div>
 </template>
@@ -104,6 +108,7 @@
 import { computed } from 'vue';
 import { SCHEMES } from '../data/schemes.js';
 import { useInventoryStore } from '../store/inventoryStore.js';
+import UpdateNotice from './UpdateNotice.vue';
 
 defineEmits(['navigate']);
 
@@ -403,5 +408,12 @@ function formatTime(iso) {
 .log-time {
   color: #64748b;
   flex-shrink: 0;
+}
+
+.home-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding-top: 6px;
 }
 </style>

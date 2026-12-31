@@ -198,14 +198,19 @@
 
       <!-- Links -->
       <div v-if="lcsc?.lcscUrl || lcsc?.pdfUrl || component.other?.Datasheet" class="links-row">
-        <a v-if="lcsc?.lcscUrl" :href="lcsc.lcscUrl" target="_blank" class="link-btn primary">
+        <a
+          v-if="lcsc?.lcscUrl"
+          :href="lcsc.lcscUrl"
+          class="link-btn primary"
+          @click.prevent="openExternalUrl(lcsc.lcscUrl)"
+        >
           打开立创商城商品页 ↗
         </a>
         <a
           v-if="lcsc?.pdfUrl || component.other?.Datasheet"
           :href="lcsc?.pdfUrl || component.other?.Datasheet"
-          target="_blank"
           class="link-btn"
+          @click.prevent="openExternalUrl(lcsc?.pdfUrl || component.other?.Datasheet)"
         >
           查看数据手册 (PDF) ↗
         </a>
@@ -217,6 +222,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
 import { getComponentPolarityInfo } from '../utils/polarityHelper.js';
+import { openExternalUrl } from '../utils/openExternal.js';
 
 const props = defineProps({
   component: { type: Object, default: null },

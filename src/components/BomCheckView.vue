@@ -299,12 +299,13 @@ const filteredRows = computed(() => {
   });
 });
 
-function handleExport() {
+async function handleExport() {
   try {
-    const outName = exportPurchaseBomExcel(checkedRows.value, {
+    const saved = await exportPurchaseBomExcel(checkedRows.value, {
       fileName: parsedBom.value?.fileName,
     });
-    showToast(`已生成并下载：${outName}`, 'success');
+    if (!saved) return;
+    showToast(`已导出至：${saved}`, 'success');
   } catch (err) {
     showToast(err.message || '导出失败', 'error');
   }

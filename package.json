@@ -1,6 +1,6 @@
 {
   "name": "pcb-3d-solder-assistant",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,18 +8,26 @@
     "build": "vite build",
     "preview": "vite preview",
     "sync-pcb": "node scripts/extract-pcb.mjs",
-    "tauri": "tauri dev"
+    "convert-3d": "node scripts/step-to-glb.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "naive-ui": "^2.45.3",
     "three": "^0.170.0",
     "vue": "^3.5.13",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
     "@tauri-apps/cli": "^2.13.1",
     "@vitejs/plugin-vue": "^5.2.1",
+    "occt-import-js": "^0.0.23",
     "vite": "^6.0.3"
   }
 }

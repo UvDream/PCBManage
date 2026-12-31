@@ -50,16 +50,17 @@
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { computeBoardBounds, buildBoardGroup, buildComponentMesh } from '../three/pcbBuilder.js';
 import { getComponentPolarityInfo } from '../utils/polarityHelper.js';
 
 const props = defineProps({
   pcbData: { type: Object, required: true },
+  modelUrl: { type: String, default: '' },
   // 已应用替换记录的元器件列表（用于悬停提示 / 极性标记显示最新编号）
   components: { type: Array, default: null },
   selectedId: { type: String, default: null },
   highlightedIds: { type: Array, default: () => [] },
-  sameIds: { type: Array, default: () => [] },
   solderedIds: { type: Array, default: () => [] },
 });
 
@@ -82,22 +83,9 @@ let scene, camera, renderer, controls, animFrameId;
 let boardMatRef = null;
 let traceMatRef = null;
 let selectionRing = null;
-// 同型号元器件的静态圆圈（颜色不同、无动画）
-let sameRingMat = null;
-const sameRings = [];
-const sameRingGeoCache = new Map(); // componentId -> RingGeometry（按元器件尺寸贴合）
-
-function getSameRingGeo(id, grp) {
-  let geo = sameRingGeoCache.get(id);
-  if (geo) return geo;
-  const size = new THREE.Box3().setFromObject(grp).getSize(new THREE.Vector3());
-  const half = Math.max(size.x, size.z) / 2;
-  const outer = (Number.isFinite(half) ? half : 1) + 0.35;
-  geo = new THREE.RingGeometry(Math.max(outer - 0.22, 0.1), outer, 32);
-  geo.rotateX(-Math.PI / 2);
-  sameRingGeoCache.set(id, geo);
-  return geo;
-}
+let highlightRingsGroup = null;
+let highlightRingGeo = null;
+let highlightRingMat = null;
 let pin1Marker = null;
 let boardBounds = null;
 const compGroups = new Map(); // id -> THREE.Group
@@ -127,10 +115,18 @@ function resetCamera() {
   };
 }
 
+function getGroupCenter(grp) {
+  const box = new THREE.Box3().setFromObject(grp);
+  if (!box.isEmpty()) {
+    return box.getCenter(new THREE.Vector3());
+  }
+  return grp.position.clone();
+}
+
 function focusOnComponent(id) {
   const grp = compGroups.get(id);
   if (!grp || !autoFocus.value) return;
-  const pos = grp.position.clone();
+  const pos = getGroupCenter(grp);
   const isBottom = pos.y < -0.5;
   const offset = new THREE.Vector3(0, isBottom ? -20 : 20, 18);
   targetLerp = {
@@ -142,12 +138,10 @@ function focusOnComponent(id) {
 function updateVisualStates() {
   const solderedSet = new Set(props.solderedIds);
   const highlightSet = new Set(props.highlightedIds);
-  const sameSet = new Set(props.sameIds);
 
   for (const [id, grp] of compGroups.entries()) {
     const isSelected = id === props.selectedId;
     const isHighlighted = highlightSet.has(id);
-    const isSame = sameSet.has(id);
     const isSoldered = solderedSet.has(id);
     const isHovered = hoveredComp.value?.id === id;
 
@@ -171,9 +165,6 @@ function updateVisualStates() {
           } else if (isHighlighted) {
             m.emissive.set('#f59e0b');
             m.emissiveIntensity = 0.55;
-          } else if (isSame) {
-            m.emissive.set('#a855f7');
-            m.emissiveIntensity = 0.55;
           } else if (isHovered) {
             m.emissive.set('#38bdf8');
             m.emissiveIntensity = 0.35;
@@ -185,7 +176,7 @@ function updateVisualStates() {
             m.emissiveIntensity = orig.emissiveIntensity;
           }
         }
-        if (isSoldered && !isSelected && !isHighlighted && !isSame) {
+        if (isSoldered && !isSelected && !isHighlighted) {
           m.transparent = true;
           m.opacity = 0.45;
         } else {
@@ -200,33 +191,32 @@ function updateVisualStates() {
     const selGrp = props.selectedId ? compGroups.get(props.selectedId) : null;
     if (selGrp) {
       selectionRing.visible = true;
-      const isBottom = selGrp.position.y < -0.5;
-      selectionRing.position.set(selGrp.position.x, isBottom ? -1.72 : 0.12, selGrp.position.z);
+      const pos = getGroupCenter(selGrp);
+      const isBottom = pos.y < -0.5;
+      selectionRing.position.set(pos.x, isBottom ? -1.72 : 0.12, pos.z);
     } else {
       selectionRing.visible = false;
     }
   }
 
-  if (sameRingMat) {
-    const ids = props.sameIds.filter((id) => id !== props.selectedId && compGroups.has(id));
-    while (sameRings.length < ids.length) {
-      const ring = new THREE.Mesh(undefined, sameRingMat);
-      ring.visible = false;
-      scene.add(ring);
-      sameRings.push(ring);
-    }
-    sameRings.forEach((ring, i) => {
-      const id = i < ids.length ? ids[i] : null;
-      const grp = id ? compGroups.get(id) : null;
-      if (grp) {
-        ring.geometry = getSameRingGeo(id, grp);
-        const isBottom = grp.position.y < -0.5;
-        ring.position.set(grp.position.x, isBottom ? -1.72 : 0.12, grp.position.z);
-        ring.visible = true;
-      } else {
-        ring.visible = false;
+  if (highlightRingsGroup) {
+    highlightRingsGroup.clear();
+    if (highlightRingGeo && highlightRingMat) {
+      for (const id of highlightSet) {
+        if (id === props.selectedId) continue;
+        const grp = compGroups.get(id);
+        if (!grp) continue;
+        const box = new THREE.Box3().setFromObject(grp);
+        const pos = box.isEmpty() ? grp.position.clone() : box.getCenter(new THREE.Vector3());
+        const size = box.isEmpty() ? new THREE.Vector3(2, 1, 2) : box.getSize(new THREE.Vector3());
+        const radius = Math.max(1.25, Math.hypot(size.x, size.z) * 0.56);
+        const isBottom = pos.y < -0.5;
+        const ring = new THREE.Mesh(highlightRingGeo, highlightRingMat);
+        ring.position.set(pos.x, isBottom ? -1.72 : 0.12, pos.z);
+        ring.scale.set(radius, 1, radius);
+        highlightRingsGroup.add(ring);
       }
-    });
+    }
   }
 
   if (pin1Marker && boardBounds) {
@@ -307,12 +297,101 @@ function initScene() {
   traceMatRef = traceTopMat;
   scene.add(boardGroup);
 
-  // Build Components
+  // Build Components (prefer real EDA-exported GLB model, fallback to procedural meshes)
+  const compsByDesignator = new Map();
   for (const comp of props.components || props.pcbData.components || []) {
     compMap.set(comp.id, comp);
-    const meshGroup = buildComponentMesh(comp, bounds);
-    compGroups.set(comp.id, meshGroup);
-    scene.add(meshGroup);
+    if (comp.designator) {
+      const key = comp.designator.trim();
+      if (!compsByDesignator.has(key)) compsByDesignator.set(key, []);
+      compsByDesignator.get(key).push(comp);
+    }
+  }
+
+  const addProceduralFallback = (excludeSet = new Set()) => {
+    for (const comp of props.components || props.pcbData.components || []) {
+      if (excludeSet.has(comp.id)) continue;
+      const meshGroup = buildComponentMesh(comp, bounds);
+      compGroups.set(comp.id, meshGroup);
+      scene.add(meshGroup);
+    }
+  };
+
+  if (props.modelUrl) {
+    const loader = new GLTFLoader();
+    loader.load(
+      props.modelUrl,
+      (gltf) => {
+        if (!scene) return;
+        const root = gltf.scene;
+        root.rotation.x = -Math.PI / 2;
+        root.updateMatrixWorld(true);
+
+        const boardNode = root.getObjectByName('__BOARD__');
+        if (boardNode) {
+          const bBox = new THREE.Box3().setFromObject(boardNode);
+          const bCenter = bBox.getCenter(new THREE.Vector3());
+          root.position.set(-bCenter.x, -bBox.max.y, -bCenter.z);
+          boardNode.visible = false;
+        } else {
+          const rBox = new THREE.Box3().setFromObject(root);
+          const rCenter = rBox.getCenter(new THREE.Vector3());
+          root.position.set(-rCenter.x, 0, -rCenter.z);
+        }
+        root.updateMatrixWorld(true);
+        scene.add(root);
+
+        const matchedIds = new Set();
+        root.traverse((node) => {
+          if (!node.name || node.name === '__BOARD__' || node.name === 'PCB_Root') return;
+          const candidates = compsByDesignator.get(node.name.trim());
+          if (!candidates || candidates.length === 0) return;
+          const avail = candidates.filter((c) => !matchedIds.has(c.id));
+          if (avail.length === 0) return;
+
+          let comp = avail[0];
+          if (avail.length > 1) {
+            const nCenter = new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3());
+            let bestDist = Infinity;
+            for (const c of avail) {
+              const cx = (c.x - bounds.centerX) * 0.0254;
+              const cz = -(c.y - bounds.centerY) * 0.0254;
+              const d = Math.hypot(nCenter.x - cx, nCenter.z - cz);
+              if (d < bestDist) {
+                bestDist = d;
+                comp = c;
+              }
+            }
+          }
+
+          matchedIds.add(comp.id);
+          node.traverse((child) => {
+            if (child.isMesh) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+              child.userData.componentId = comp.id;
+              if (child.material) {
+                child.material = Array.isArray(child.material)
+                  ? child.material.map((m) => m.clone())
+                  : child.material.clone();
+              }
+            }
+          });
+          compGroups.set(comp.id, node);
+        });
+
+        addProceduralFallback(matchedIds);
+        updateVisualStates();
+      },
+      undefined,
+      (err) => {
+        console.error('加载 3D GLB 模型失败:', props.modelUrl, err);
+        addProceduralFallback();
+        updateVisualStates();
+      }
+    );
+  } else {
+    addProceduralFallback();
   }
 
   // Selection ring indicator
@@ -328,13 +407,17 @@ function initScene() {
   selectionRing.visible = false;
   scene.add(selectionRing);
 
-  // 同型号圆圈：按元器件尺寸贴合，紫色细圈，不做脉动动画
-  sameRingMat = new THREE.MeshBasicMaterial({
-    color: '#a855f7',
+  // Static rings for same-model highlighted components (no animation)
+  highlightRingGeo = new THREE.RingGeometry(0.84, 1.0, 36);
+  highlightRingGeo.rotateX(-Math.PI / 2);
+  highlightRingMat = new THREE.MeshBasicMaterial({
+    color: '#f59e0b',
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.92,
   });
+  highlightRingsGroup = new THREE.Group();
+  scene.add(highlightRingsGroup);
 
   // Pin 1 / polarity marker sphere
   const pinGeo = new THREE.SphereGeometry(0.45, 16, 16);
@@ -442,9 +525,10 @@ watch(() => props.components, (list) => {
     if (compMap.has(c.id)) compMap.set(c.id, c);
   }
   if (hoveredComp.value) hoveredComp.value = compMap.get(hoveredComp.value.id) || null;
+  updateVisualStates();
 });
 
-watch(() => [props.highlightedIds, props.sameIds, props.solderedIds], () => {
+watch(() => [props.highlightedIds, props.solderedIds], () => {
   updateVisualStates();
 }, { deep: true });
 
@@ -460,9 +544,10 @@ onBeforeUnmount(() => {
     renderer.domElement.removeEventListener('pointerdown', onPointerDown);
     renderer.domElement.removeEventListener('pointerup', onPointerUp);
   }
+  highlightRingsGroup?.clear();
+  highlightRingGeo?.dispose();
+  highlightRingMat?.dispose();
   controls?.dispose();
-  sameRingMat?.dispose();
-  sameRingGeoCache.forEach((g) => g.dispose());
   renderer?.dispose();
 });
 </script>

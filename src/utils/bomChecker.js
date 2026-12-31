@@ -1,4 +1,9 @@
 import * as XLSX from 'xlsx';
+import { invoke } from '@tauri-apps/api/core';
+
+function isTauriEnv() {
+  return typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+}
 
 function parseQty(val) {
   if (typeof val === 'number' && Number.isFinite(val)) return Math.max(0, Math.round(val));
@@ -249,8 +254,10 @@ export function checkBomAgainstInventory(bomItems, inventory, options = {}) {
 
 /**
  * Export the purchase BOM + full check report to an Excel (.xlsx) file.
+ * Prompts the user to choose the save location when supported.
+ * Returns the saved path/filename, or null if the user cancelled.
  */
-export function exportPurchaseBomExcel(checkedRows, meta = {}) {
+export async function exportPurchaseBomExcel(checkedRows, meta = {}) {
   const purchaseRows = checkedRows.filter((r) => (Number(r.purchaseQty) || 0) > 0);
   if (purchaseRows.length === 0) {
     throw new Error('当前没有需要增购的元器件');
@@ -330,6 +337,40 @@ export function exportPurchaseBomExcel(checkedRows, meta = {}) {
   const baseName = (meta.fileName || '新板BOM').replace(/\.(xlsx|xls|csv)$/i, '');
   const dateStr = new Date().toISOString().slice(0, 10);
   const outName = `需增购_${baseName}_${dateStr}.xlsx`;
+  const arrayBuf = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  const bytes = new Uint8Array(arrayBuf);
+
+  if (isTauriEnv()) {
+    const savedPath = await invoke('save_file_with_dialog', {
+      defaultName: outName,
+      data: Array.from(bytes),
+    });
+    return savedPath || null;
+  }
+
+  if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: outName,
+        types: [
+          {
+            description: 'Excel 文件',
+            accept: {
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+            },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(bytes);
+      await writable.close();
+      return handle.name || outName;
+    } catch (err) {
+      if (err?.name === 'AbortError') return null;
+      throw err;
+    }
+  }
+
   XLSX.writeFile(wb, outName);
   return outName;
 }

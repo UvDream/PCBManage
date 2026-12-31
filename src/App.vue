@@ -33,8 +33,9 @@
             <label class="scheme-label">当前板卡</label>
             <span
               class="readiness-pill"
-              :class="{ ready: readiness.ready, warn: !readiness.ready }"
+              :class="{ ready: readiness.ready, warn: !readiness.ready, active: activeFilter === 'missing' }"
               :title="readinessTooltip"
+              @click="toggleMissingFilter"
             >
               {{ readiness.ready ? '齐套' : `缺 ${readiness.missingCount} 种` }}
             </span>
@@ -96,17 +97,17 @@
         </div>
       </div>
 
-      <div ref="compListRef" class="comp-list">
+      <div class="comp-list">
         <div
           v-for="comp in filteredComponents"
           :key="comp.id"
-          :data-comp-id="comp.id"
+          :ref="(el) => setCompItemRef(comp.id, el)"
           class="comp-item"
           :class="{
             selected: selectedComp?.id === comp.id,
             highlighted: highlightedIds.includes(comp.id),
-            same: autoSameIds.includes(comp.id) && !highlightedIds.includes(comp.id),
             soldered: solderedSet.has(comp.id),
+            missing: Boolean(getCompMissingInfo(comp)),
           }"
           @click="selectComponent(comp)"
           @contextmenu.prevent="openContextMenu($event, comp)"
@@ -129,7 +130,15 @@
               >
                 {{ getPolarity(comp).shortTag }}
               </span>
-              <span v-if="getCompStock(comp) !== null" class="item-stock" :class="{ zero: getCompStock(comp) === 0 }">
+              <span
+                v-if="getCompMissingInfo(comp)"
+                class="item-stock missing"
+                :title="getCompStock(comp) === null ? `库存中无记录（需 ${getCompMissingInfo(comp).need} 个）` : `库存不足（需 ${getCompMissingInfo(comp).need} / 现有 ${getCompMissingInfo(comp).have}）`"
+              >
+                缺 {{ getCompMissingInfo(comp).need - getCompMissingInfo(comp).have }}
+                ({{ getCompMissingInfo(comp).have }}/{{ getCompMissingInfo(comp).need }})
+              </span>
+              <span v-else-if="getCompStock(comp) !== null" class="item-stock" :class="{ zero: getCompStock(comp) === 0 }">
                 余 {{ getCompStock(comp) }}
               </span>
               <span
@@ -152,10 +161,10 @@
       <PcbViewer3D
         :key="activeSchemeId"
         :pcb-data="pcbData"
+        :model-url="activeScheme?.modelUrl || ''"
         :components="components"
-        :selected-id="selectedId"
+        :selected-id="selectedComp?.id || null"
         :highlighted-ids="highlightedIds"
-        :same-ids="autoSameIds"
         :soldered-ids="solderedIds"
         @select="selectComponent"
       />
@@ -333,9 +342,11 @@ const initialSchemeId = SCHEMES.some((s) => s.id === savedScheme) ? savedScheme 
 const activeSchemeId = ref(initialSchemeId);
 const activeBoardId = ref('');
 
-const pcbData = computed(() => {
-  return (SCHEMES.find((s) => s.id === activeSchemeId.value) || SCHEMES[0]).data;
+const activeScheme = computed(() => {
+  return SCHEMES.find((s) => s.id === activeSchemeId.value) || SCHEMES[0];
 });
+
+const pcbData = computed(() => activeScheme.value.data);
 
 const schemeBoards = computed(() => getBoardsForScheme(activeSchemeId.value));
 const schemeOptions = computed(() => SCHEMES.map((s) => ({ label: s.name, value: s.id })));
@@ -374,11 +385,46 @@ const searchQuery = ref('');
 const activeFilter = ref('all');
 const solderedIds = computed(() => activeBoard.value?.solderedIds || []);
 const highlightedIds = ref([]);
+const compItemRefs = new Map();
+
+function setCompItemRef(id, el) {
+  if (el) compItemRefs.set(id, el);
+  else compItemRefs.delete(id);
+}
+
+async function scrollSelectedCompIntoView(comp) {
+  if (!comp) return;
+  await nextTick();
+  requestAnimationFrame(() => {
+    compItemRefs.get(comp.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+}
 
 const readiness = computed(() => checkSchemeStockReadiness({ components: components.value }));
+const missingMap = computed(() => new Map(readiness.value.missingItems.map((m) => [m.key, m])));
+
+function getCompReadinessKey(comp) {
+  const item = findInventoryItemForComponent(comp);
+  return item ? item.id : (comp.resolvedLcscCode || `${comp.name}_${comp.footprint}`);
+}
+
+function getCompMissingInfo(comp) {
+  return missingMap.value.get(getCompReadinessKey(comp)) || null;
+}
+
+function toggleMissingFilter() {
+  if (readiness.value.ready) return;
+  activeFilter.value = activeFilter.value === 'missing' ? 'all' : 'missing';
+}
+
 const readinessTooltip = computed(() => {
   if (readiness.value.ready) return '当前库存足够焊接一整块该方案电路板';
-  return '缺料清单：\n' + readiness.value.missingItems.slice(0, 6).map((m) => `${m.name}: 需 ${m.need} / 现有 ${m.have}`).join('\n');
+  return (
+    '点击筛选缺料器件\n缺料清单：\n' +
+    readiness.value.missingItems
+      .map((m) => `${m.name}: 需 ${m.need} / 现有 ${m.have}`)
+      .join('\n')
+  );
 });
 
 onMounted(async () => {
@@ -411,12 +457,21 @@ const progressPct = computed(() => {
   return Math.round((solderedIds.value.length / components.value.length) * 100);
 });
 
-const filterTabs = [
-  { key: 'all', label: '全部' },
-  { key: 'todo', label: '待焊' },
-  { key: 'done', label: '已焊' },
-  { key: 'polar', label: '极性/方向' },
-];
+const filterTabs = computed(() => {
+  const tabs = [
+    { key: 'all', label: '全部' },
+    { key: 'todo', label: '待焊' },
+    { key: 'done', label: '已焊' },
+    { key: 'polar', label: '极性' },
+  ];
+  if (readiness.value.missingCount > 0 || activeFilter.value === 'missing') {
+    tabs.push({
+      key: 'missing',
+      label: readiness.value.missingCount > 0 ? `缺料(${readiness.value.missingCount})` : '缺料',
+    });
+  }
+  return tabs;
+});
 
 const filteredComponents = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
@@ -424,6 +479,7 @@ const filteredComponents = computed(() => {
     if (activeFilter.value === 'todo' && solderedSet.value.has(c.id)) return false;
     if (activeFilter.value === 'done' && !solderedSet.value.has(c.id)) return false;
     if (activeFilter.value === 'polar' && getPolarity(c).level === 'nonpolar') return false;
+    if (activeFilter.value === 'missing' && !getCompMissingInfo(c)) return false;
     if (!q) return true;
     return [
       c.designator,
@@ -451,12 +507,6 @@ const selectedSameIds = computed(() => {
   return components.value.filter((c) => getGroupKey(c) === key).map((c) => c.id);
 });
 
-// 点击元器件时自动以另一种颜色高亮板上其他同型号元器件（不含自身）
-const autoSameIds = computed(() => {
-  if (!selectedComp.value) return [];
-  return selectedSameIds.value.filter((id) => id !== selectedComp.value.id);
-});
-
 const isSameGroupHighlighted = computed(() => {
   if (!selectedSameIds.value.length || !highlightedIds.value.length) return false;
   return selectedSameIds.value.every((id) => highlightedIds.value.includes(id));
@@ -464,17 +514,19 @@ const isSameGroupHighlighted = computed(() => {
 
 function selectComponent(comp) {
   selectedId.value = comp?.id || null;
-  highlightedIds.value = [];
+  if (!comp) {
+    highlightedIds.value = [];
+    return;
+  }
+  if (!filteredComponents.value.some((item) => item.id === comp.id)) {
+    searchQuery.value = '';
+    activeFilter.value = 'all';
+  }
+  scrollSelectedCompIntoView(comp);
+  const key = getGroupKey(comp);
+  const sameIds = components.value.filter((c) => getGroupKey(c) === key).map((c) => c.id);
+  highlightedIds.value = sameIds.length > 1 ? sameIds : [];
 }
-
-// 选中元器件后，左侧列表自动滚动到该项
-const compListRef = ref(null);
-watch(selectedId, async (id) => {
-  if (!id) return;
-  await nextTick();
-  const el = compListRef.value?.querySelector(`[data-comp-id="${CSS.escape(id)}"]`);
-  el?.scrollIntoView({ block: 'nearest' });
-});
 
 // ---------- 右键菜单 & 替换 ----------
 const ctxMenu = ref(null);
@@ -753,6 +805,13 @@ function toggleHighlightSame(comp) {
 .readiness-pill.warn {
   background: rgba(245, 158, 11, 0.14);
   color: #fbbf24;
+  cursor: pointer;
+}
+
+.readiness-pill.warn:hover,
+.readiness-pill.warn.active {
+  background: rgba(245, 158, 11, 0.28);
+  outline: 1px solid rgba(245, 158, 11, 0.6);
 }
 
 .board-select-row {
@@ -897,14 +956,18 @@ function toggleHighlightSame(comp) {
   border-color: rgba(56, 189, 248, 0.5);
 }
 
-.comp-item.same {
-  border-color: rgba(168, 85, 247, 0.6);
-  background: rgba(168, 85, 247, 0.1);
-}
-
 .comp-item.highlighted {
   border-color: rgba(245, 158, 11, 0.65);
   background: rgba(245, 158, 11, 0.1);
+}
+
+.comp-item.missing {
+  border-left: 2.5px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.comp-item.missing:hover {
+  background: rgba(245, 158, 11, 0.12);
 }
 
 .comp-item.soldered .item-des,
@@ -984,6 +1047,13 @@ function toggleHighlightSame(comp) {
 .item-stock.zero {
   color: #f87171;
   background: rgba(239, 68, 68, 0.14);
+}
+
+.item-stock.missing {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-weight: 600;
 }
 
 .item-pol {
@@ -1182,8 +1252,7 @@ function toggleHighlightSame(comp) {
   color: var(--text-secondary);
 }
 
-.dlg-foot {
-  display: flex;
+.dlg-foot {  display: flex;
   justify-content: flex-end;
   gap: 8px;
   padding: 10px 16px 14px;
