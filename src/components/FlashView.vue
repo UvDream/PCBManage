@@ -143,6 +143,45 @@
               </div>
             </div>
 
+            <div class="fc-row">
+              <div class="fc-field">
+                <label class="fc-label">复位脚 P5.4 / RST（芯片硬件选项）</label>
+                <n-select
+                  v-model:value="resetPinMode"
+                  :options="resetPinOptions"
+                  :disabled="isFlashing"
+                  size="small"
+                />
+              </div>
+              <div class="fc-field">
+                <label class="fc-label">IRC 主频</label>
+                <n-select
+                  v-model:value="ircFreq"
+                  :options="ircFreqOptions"
+                  :disabled="isFlashing"
+                  size="small"
+                />
+              </div>
+            </div>
+
+            <div class="fc-engine-row">
+              <template v-if="stcgalPath">
+                <span class="fc-engine ok">✓ stcgal 已就绪</span>
+                <span class="fc-engine-path" :title="stcgalPath">{{ stcgalPath }}</span>
+              </template>
+              <template v-else>
+                <span class="fc-engine warn">
+                  未安装 stcgal：修改复位脚选项、读取芯片选项都需要它
+                </span>
+                <button class="fc-mini-btn" @click="installStcgal" :disabled="isFlashing">
+                  ⬇️ 安装 stcgal
+                </button>
+              </template>
+            </div>
+            <div class="fc-hint">
+              {{ engineHint }}
+            </div>
+
             <div class="fc-actions">
               <button
                 class="fc-btn primary"
@@ -157,6 +196,14 @@
                 :disabled="isFlashing || !selectedPort"
               >
                 🔍 检测芯片
+              </button>
+              <button
+                class="fc-btn"
+                @click="startTask('options')"
+                :disabled="isFlashing || !selectedPort || !stcgalPath"
+                title="用 stcgal 读取复位脚等硬件选项（不烧录）"
+              >
+                📋 读取芯片选项
               </button>
               <button
                 class="fc-btn warn"
@@ -278,6 +325,35 @@ const chipOptions = computed(() => FLASH_CHIPS.map((c) => ({ label: c.name, valu
 const modeOptions = computed(() =>
   selectedChip.value.socketModes.map((m) => ({ label: m.socketName, value: m.id }))
 );
+// 复位脚选项：io = 用作普通 I/O（写入 reset_pin_enabled=false），rst = 用作复位脚，keep = 不修改
+const resetPinMode = ref('io');
+const resetPinOptions = [
+  { label: '用作 I/O 口（推荐，用 stcgal 烧录）', value: 'io' },
+  { label: '用作复位脚 RST（用 stcgal 烧录）', value: 'rst' },
+  { label: '不修改（沿用芯片原设置，用 stc8prog 烧录）', value: 'keep' },
+];
+// 0 表示保持芯片当前频率
+const ircFreq = ref(0);
+const ircFreqOptions = [
+  { label: '保持芯片当前频率', value: 0 },
+  { label: '11.0592 MHz', value: 11059200 },
+  { label: '12 MHz', value: 12000000 },
+  { label: '22.1184 MHz', value: 22118400 },
+  { label: '24 MHz', value: 24000000 },
+  { label: '27 MHz', value: 27000000 },
+  { label: '30 MHz', value: 30000000 },
+  { label: '33.1776 MHz', value: 33177600 },
+  { label: '35 MHz', value: 35000000 },
+];
+const stcgalPath = ref(null);
+const engineHint = computed(() => {
+  const freq = ircFreq.value ? '，并把 IRC 校准到所选频率' : '，IRC 频率保持不变';
+  if (resetPinMode.value === 'keep') {
+    return `烧录引擎：stc8prog。只写程序${freq}；复位脚保持芯片原设置（若原来是 RST，P5.4 不受程序控制）。`;
+  }
+  const pin = resetPinMode.value === 'io' ? 'P5.4 设为普通 I/O' : 'P5.4 设为复位脚 RST';
+  return `烧录引擎：stcgal。写程序，同时把${pin}${freq}。`;
+});
 const hexFileName = ref('');
 const hexContent = ref('');
 const isFlashing = ref(false);
@@ -336,10 +412,20 @@ async function startTask(action) {
     appendLog('stderr', '请在 Tauri 桌面端运行以使用串口烧录功能。');
     return;
   }
+  const useStcgal = action === 'options' || (action === 'flash' && resetPinMode.value !== 'keep');
+  if (useStcgal && !stcgalPath.value) {
+    appendLog('stderr', '需要 stcgal 才能设置复位脚选项，请先点击“安装 stcgal”，或把复位脚选为“不修改”。');
+    return;
+  }
   flashLogs.value = [];
   isFlashing.value = true;
-  const actionLabel = action === 'flash' ? '烧录固件' : action === 'erase' ? '擦除芯片' : '检测芯片';
-  appendLog('status', `>>> 开始${actionLabel} (${selectedPort.value} @ ${selectedBaud.value})...`);
+  const actionLabel =
+    { flash: '烧录固件', erase: '擦除芯片', info: '检测芯片', options: '读取芯片选项' }[action] || action;
+  appendLog(
+    'status',
+    `>>> 开始${actionLabel} (${selectedPort.value} @ ${selectedBaud.value}，引擎：${useStcgal ? 'stcgal' : 'stc8prog'})...`
+  );
+  if (action === 'flash') appendLog('status', `>>> ${engineHint.value}`);
   appendLog('status', '>>> 请拔插 VCC (黄线) 触发冷启动，等待芯片握手...');
 
   try {
@@ -348,12 +434,44 @@ async function startTask(action) {
       baud: selectedBaud.value,
       action,
       hexContent: action === 'flash' ? hexContent.value : null,
+      ircFreq: action === 'flash' && ircFreq.value ? ircFreq.value : null,
+      resetPin: action === 'flash' ? resetPinMode.value : null,
+      protocol: selectedChip.value.stcgalProtocol || 'auto',
     });
   } catch (err) {
     isFlashing.value = false;
     appendLog('stderr', `启动失败: ${err}`);
   }
 }
+
+async function refreshStcgal() {
+  if (!isTauriEnv()) return;
+  try {
+    stcgalPath.value = (await invoke('stcgal_status')) || null;
+  } catch {
+    stcgalPath.value = null;
+  }
+}
+
+async function installStcgal() {
+  if (!isTauriEnv()) {
+    appendLog('stderr', '请在 Tauri 桌面端运行以安装 stcgal。');
+    return;
+  }
+  flashLogs.value = [];
+  isFlashing.value = true;
+  installingStcgal = true;
+  appendLog('status', '>>> 正在安装 stcgal（需要联网，约 10–30 秒）...');
+  try {
+    await invoke('install_stcgal');
+  } catch (err) {
+    isFlashing.value = false;
+    installingStcgal = false;
+    appendLog('stderr', `安装失败: ${err}`);
+  }
+}
+
+let installingStcgal = false;
 
 async function cancelTask() {
   if (!isTauriEnv()) return;
@@ -366,6 +484,7 @@ async function cancelTask() {
 
 onMounted(async () => {
   await refreshPorts();
+  await refreshStcgal();
   if (isTauriEnv()) {
     unlistenLog = await listen('flash-log', (event) => {
       const { stream, line } = event.payload || {};
@@ -375,6 +494,15 @@ onMounted(async () => {
       const { success, message } = event.payload || {};
       isFlashing.value = false;
       appendLog(success ? 'success' : 'stderr', `>>> ${message || (success ? '完成' : '失败')}`);
+      if (installingStcgal) {
+        installingStcgal = false;
+        refreshStcgal().then(() => {
+          appendLog(
+            stcgalPath.value ? 'success' : 'stderr',
+            stcgalPath.value ? `>>> stcgal 已安装: ${stcgalPath.value}` : '>>> 未检测到 stcgal，请查看上方日志'
+          );
+        });
+      }
     });
   }
 });
@@ -831,6 +959,39 @@ function onChipSelectChange() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.fc-engine-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.fc-engine.ok {
+  color: #4ade80;
+  white-space: nowrap;
+}
+
+.fc-engine.warn {
+  color: #fbbf24;
+}
+
+.fc-engine-path {
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin-top: -4px;
 }
 
 .fc-actions {
