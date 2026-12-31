@@ -54,36 +54,72 @@ fn save_store(app: tauri::AppHandle, data: String) -> Result<(), String> {
 
 #[tauri::command]
 fn save_file_with_dialog(default_name: String, data: Vec<u8>) -> Result<Option<String>, String> {
-    let script = r#"on run argv
+    #[cfg(target_os = "macos")]
+    let path_str = {
+        let script = r#"on run argv
     set defaultName to item 1 of argv
     set targetFile to choose file name with prompt "选择保存位置" default name defaultName
     return POSIX path of targetFile
 end run"#;
 
-    let output = Command::new("osascript")
-        .args(["-e", script, "--", &default_name])
-        .output()
-        .map_err(|e| format!("打开保存对话框失败: {}", e))?;
+        let output = Command::new("osascript")
+            .args(["-e", script, "--", &default_name])
+            .output()
+            .map_err(|e| format!("打开保存对话框失败: {}", e))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("-128") || stderr.contains("User canceled") {
-            return Ok(None);
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if stderr.contains("-128") || stderr.contains("User canceled") {
+                return Ok(None);
+            }
+            return Err(format!("选择保存位置失败: {}", stderr.trim()));
         }
-        return Err(format!("选择保存位置失败: {}", stderr.trim()));
-    }
 
-    let mut path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+
+    #[cfg(target_os = "windows")]
+    let path_str = {
+        let safe_name = default_name.replace('\'', "''");
+        let ps_script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             $dlg = New-Object System.Windows.Forms.SaveFileDialog; \
+             $dlg.FileName = '{}'; \
+             $dlg.Filter = 'Excel 文件 (*.xlsx)|*.xlsx|所有文件 (*.*)|*.*'; \
+             if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $dlg.FileName }}",
+            safe_name
+        );
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps_script])
+            .output()
+            .map_err(|e| format!("打开保存对话框失败: {}", e))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("选择保存位置失败: {}", stderr.trim()));
+        }
+
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let path_str: String = {
+        let _ = &default_name;
+        let _ = &data;
+        return Err("当前系统暂不支持原生保存对话框".to_string());
+    };
+
     if path_str.is_empty() {
         return Ok(None);
     }
 
-    if !path_str.to_lowercase().ends_with(".xlsx") {
-        path_str.push_str(".xlsx");
+    let mut final_path = path_str;
+    if !final_path.to_lowercase().ends_with(".xlsx") {
+        final_path.push_str(".xlsx");
     }
 
-    fs::write(&path_str, data).map_err(|e| format!("写入文件失败: {}", e))?;
-    Ok(Some(path_str))
+    fs::write(&final_path, data).map_err(|e| format!("写入文件失败: {}", e))?;
+    Ok(Some(final_path))
 }
 
 #[tauri::command]
@@ -92,10 +128,24 @@ fn open_external_url(url: String) -> Result<(), String> {
     if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
         return Err("仅支持打开 http/https 链接".to_string());
     }
+    #[cfg(target_os = "macos")]
     let status = Command::new("open")
         .arg(trimmed)
         .status()
         .map_err(|e| format!("打开外部链接失败: {}", e))?;
+
+    #[cfg(target_os = "windows")]
+    let status = Command::new("cmd")
+        .args(["/C", "start", "", trimmed])
+        .status()
+        .map_err(|e| format!("打开外部链接失败: {}", e))?;
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let status = Command::new("xdg-open")
+        .arg(trimmed)
+        .status()
+        .map_err(|e| format!("打开外部链接失败: {}", e))?;
+
     if !status.success() {
         return Err("系统未能打开该链接".to_string());
     }
@@ -151,24 +201,46 @@ fn search_lcsc_by_keyword(keyword: String) -> Result<String, String> {
 
 #[tauri::command]
 fn list_serial_ports() -> Result<Vec<String>, String> {
-    let mut ports: Vec<String> = Vec::new();
-    let entries = fs::read_dir("/dev").map_err(|e| format!("读取串口列表失败: {}", e))?;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with("cu.") {
-            continue;
-        }
-        if name.contains("Bluetooth") || name.contains("debug-console") {
-            continue;
-        }
-        ports.push(format!("/dev/{}", name));
+    #[cfg(target_os = "windows")]
+    {
+        let output = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "[System.IO.Ports.SerialPort]::GetPortNames() | Sort-Object",
+            ])
+            .output()
+            .map_err(|e| format!("读取串口列表失败: {}", e))?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let ports: Vec<String> = text
+            .lines()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        return Ok(ports);
     }
-    ports.sort_by(|a, b| {
-        let a_usb = a.contains("usb") || a.contains("wch") || a.contains("SLAB");
-        let b_usb = b.contains("usb") || b.contains("wch") || b.contains("SLAB");
-        b_usb.cmp(&a_usb).then_with(|| a.cmp(b))
-    });
-    Ok(ports)
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut ports: Vec<String> = Vec::new();
+        let entries = fs::read_dir("/dev").map_err(|e| format!("读取串口列表失败: {}", e))?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with("cu.") {
+                continue;
+            }
+            if name.contains("Bluetooth") || name.contains("debug-console") {
+                continue;
+            }
+            ports.push(format!("/dev/{}", name));
+        }
+        ports.sort_by(|a, b| {
+            let a_usb = a.contains("usb") || a.contains("wch") || a.contains("SLAB");
+            let b_usb = b.contains("usb") || b.contains("wch") || b.contains("SLAB");
+            b_usb.cmp(&a_usb).then_with(|| a.cmp(b))
+        });
+        Ok(ports)
+    }
 }
 
 #[tauri::command]
