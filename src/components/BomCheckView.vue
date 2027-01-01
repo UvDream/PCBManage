@@ -3,8 +3,8 @@
     <!-- Topbar -->
     <header class="bom-topbar">
       <div class="topbar-left">
-        <button class="btn-back" @click="$emit('back')">← 返回</button>
-        <h1 class="topbar-title">📋 新板 BOM 核对与增购</h1>
+        <button class="btn-back" @click="$emit('back')"><ArrowLeft :size="16" aria-hidden="true" /> 返回</button>
+        <h1 class="topbar-title"><ClipboardList :size="16" aria-hidden="true" /> 新板 BOM 核对与增购</h1>
         <div v-if="checkedRows.length" class="topbar-pills">
           <span class="pill">共 {{ checkedRows.length }} 种器件</span>
           <span class="pill ok">充足 {{ okCount }} 种</span>
@@ -22,14 +22,14 @@
           @change="handleFileChange"
         />
         <button class="btn-secondary" @click="triggerUpload">
-          📂 {{ parsedBom ? '重新上传 BOM' : '上传新板 BOM (.xlsx/.xls/.csv)' }}
+          <Upload :size="16" aria-hidden="true" /> {{ parsedBom ? '重新上传 BOM' : '上传新板 BOM' }}
         </button>
         <button
           class="btn-primary"
           :disabled="purchaseCount === 0"
           @click="handleExport"
         >
-          📥 导出需增购 BOM Excel
+          <Download :size="16" aria-hidden="true" /> 导出增购 BOM
         </button>
       </div>
     </header>
@@ -64,7 +64,7 @@
         <input
           v-model="searchQuery"
           type="text"
-          class="search-input"
+          class="search-input" aria-label="搜索元器件"
           placeholder="搜索 C编号 / 型号 / 封装 / 位号..."
         />
         <div class="filter-tabs">
@@ -72,6 +72,7 @@
             v-for="tab in filterTabs"
             :key="tab.key"
             class="tab-btn"
+            :aria-pressed="activeFilter === tab.key"
             :class="{ active: activeFilter === tab.key }"
             @click="activeFilter = tab.key"
           >
@@ -92,15 +93,15 @@
       <!-- Empty / Upload Prompt -->
       <div v-if="!parsedBom" class="upload-empty">
         <div class="upload-card" @click="triggerUpload">
-          <div class="upload-icon">📄</div>
+          <div class="upload-icon"><FileSpreadsheet :size="36" aria-hidden="true" /></div>
           <h2>上传新设计的 PCB BOM 清单</h2>
           <p>
             支持拖入或点击选择 <strong>.xlsx / .xls / .csv</strong> 文件<br />
             自动兼容「立创商城 BOM」与「嘉立创 EDA 导出 BOM」格式
           </p>
           <div class="rule-tip">
-            当前规则：自动核对本地 {{ inventoryCount }} 种库存，凡库存不足或低于
-            <strong>{{ minThreshold }} 个</strong> 的器件均列入增购清单，并可一键导出新 Excel
+            将核对本地 {{ inventoryCount }} 种器件。库存不足或{{ checkMode === 'after_deduct' ? '焊接后剩余' : '当前库存' }}低于
+            <strong>{{ minThreshold }} 个</strong> 的器件会列入增购清单。
           </div>
           <button class="btn-primary big-btn" type="button">选择 BOM 文件</button>
         </div>
@@ -194,6 +195,7 @@
 </template>
 
 <script setup>
+import { ArrowLeft, Upload, Download, ClipboardList, FileSpreadsheet } from 'lucide-vue-next';
 import { ref, computed, watch } from 'vue';
 import { NSelect } from 'naive-ui';
 import { useInventoryStore } from '../store/inventoryStore.js';
@@ -324,6 +326,7 @@ async function handleExport() {
 }
 
 .bom-topbar {
+  flex-wrap:wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -1,106 +1,47 @@
 <template>
   <div class="home-shell">
-    <div class="home-container">
-      <header class="home-header">
-        <div class="brand-pill">桌面端工作台</div>
-        <h1 class="home-title">PCB 焊装管家</h1>
-        <p class="home-subtitle">
-          三维交互式电路板焊接辅助 + 立创商城订单自动入库与焊接实时扣减库存
-        </p>
+    <main class="workspace">
+      <header>
+        <span class="logo"><CircuitBoard :size="26" /></span>
+        <h1>PCB 焊装管家</h1>
+        <span class="crumb">工作台</span>
       </header>
 
-      <!-- Quick Stats -->
-      <section class="stats-row">
-        <div class="stat-card">
-          <div class="stat-label">可用方案 / 焊装板卡</div>
-          <div class="stat-value">
-            {{ schemeCount }} <span>套</span> · {{ completedBoardsCount }} <span>已完工</span>
-          </div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">库存元器件种类</div>
-          <div class="stat-value">{{ totalKinds }} <span>种</span></div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">元器件总库存</div>
-          <div class="stat-value accent">{{ totalPieces }} <span>个</span></div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">低库存预警</div>
-          <div class="stat-value" :class="{ warn: lowStockCount > 0 }">
-            {{ lowStockCount }} <span>种</span>
-          </div>
+      <section class="metrics" aria-label="焊装与库存概览">
+        <div v-for="item in metrics" :key="item.name" :class="{ warn: item.warn }">
+          <span><component :is="item.icon" :size="16" />{{ item.name }}</span>
+          <strong>{{ item.value.toLocaleString('zh-CN') }}</strong>{{ item.unit }}
         </div>
       </section>
 
-      <!-- Three Main Entry Cards -->
-      <section class="entry-grid">
-        <button class="entry-card primary" @click="$emit('navigate', 'demo')">
-          <div class="entry-icon">🔧</div>
-          <div class="entry-body">
-            <div class="entry-tag">功能入口 01</div>
-            <h2 class="entry-title">电路板安装演示</h2>
-            <p class="entry-desc">
-              3D 交互式电路板预览，支持多方案切换、正反面元器件查看、同型号高亮、立创实物图与参数对照，标记「已焊接」自动扣减对应库存。
-            </p>
-          </div>
-          <div class="entry-cta">进入安装演示 →</div>
-        </button>
+      <button class="feature" @click="$emit('navigate', 'demo')">
+        <BoardArtwork class="art" />
+        <span class="eyebrow"><Box :size="17" />3D 安装演示</span>
+        <strong>{{ scheme }}</strong>
+        <span class="summary">{{ board?.label || '当前方案' }} · 已焊 {{ board?.solderedIds.length || 0 }} / {{ total }} 个元器件</span>
+        <span class="launch">{{ board?.status === 'completed' ? '查看已完工板卡' : board?.solderedIds.length ? '继续焊接' : '进入安装演示' }}<ArrowRight :size="17" /></span>
+      </button>
 
-        <button class="entry-card secondary" @click="$emit('navigate', 'inventory')">
-          <div class="entry-icon">📦</div>
-          <div class="entry-body">
-            <div class="entry-tag">功能入口 02</div>
-            <h2 class="entry-title">元器件库存管理</h2>
-            <p class="entry-desc">
-              支持导入立创商城订单详情（.xls / .xlsx）一键入库，查看元器件完整电气参数与实物图，支持新增单个元器件、手动增减库存及查看流水。
-            </p>
-          </div>
-          <div class="entry-cta">进入库存管理 →</div>
+      <nav aria-label="常用工具">
+        <button v-for="tool in entries" :key="tool.page" :class="tool.page" @click="$emit('navigate', tool.page)">
+          <span class="tile"><component :is="tool.icon" :size="22" /></span>
+          <span><strong>{{ tool.title }}</strong>{{ tool.description }}</span>
+          <ChevronRight class="arrow" :size="18" />
         </button>
+      </nav>
 
-        <button class="entry-card tertiary" @click="$emit('navigate', 'flash')">
-          <div class="entry-icon">⚡</div>
-          <div class="entry-body">
-            <div class="entry-tag">功能入口 03</div>
-            <h2 class="entry-title">芯片程序烧录</h2>
-            <p class="entry-desc">
-              选择目标芯片型号，查看烧录引脚定义、冷启动上电顺序与 3D 实物连线安装演示，直观核对 TTL 与烧录座接线，防止接反。
-            </p>
-          </div>
-          <div class="entry-cta">进入芯片烧录 →</div>
-        </button>
-
-        <button class="entry-card quaternary" @click="$emit('navigate', 'bom-check')">
-          <div class="entry-icon">📋</div>
-          <div class="entry-body">
-            <div class="entry-tag">功能入口 04</div>
-            <h2 class="entry-title">新板 BOM 核对增购</h2>
-            <p class="entry-desc">
-              上传新设计的 PCB BOM 清单，自动核对现有元器件库存（低于 5 个均列入增购），一键生成并导出需增购的 BOM Excel。
-            </p>
-          </div>
-          <div class="entry-cta">进入 BOM 核对 →</div>
-        </button>
-      </section>
-
-      <!-- Recent Logs -->
-      <section v-if="recentLogs.length" class="recent-logs">
-        <div class="logs-header">最近库存动态</div>
-        <div class="logs-list">
-          <div v-for="log in recentLogs" :key="log.id" class="log-row">
-            <span class="log-badge" :class="log.type">{{ logTypeLabel(log.type) }}</span>
-            <span class="log-title">{{ log.title }}</span>
-            <span class="log-detail">{{ log.detail }}</span>
-            <span class="log-time">{{ formatTime(log.time) }}</span>
-          </div>
+      <section class="recent">
+        <h2><History :size="18"/>最近库存动态</h2>
+        <div v-for="log in recentLogs" :key="log.id" class="log-row">
+          <span class="badge" :class="log.type">{{ logTypeLabel(log.type) }}</span>
+          <strong :title="log.title">{{ log.title }}</strong>
+          <span :title="log.detail">{{ log.detail }}</span>
+          <time>{{ formatTime(log.time) }}</time>
         </div>
+        <p v-if="!recentLogs.length">暂无记录。导入订单或标记焊接后，可在这里查看库存变化。</p>
       </section>
-
-      <footer class="home-footer">
-        <UpdateNotice />
-      </footer>
-    </div>
+      <footer><UpdateNotice /></footer>
+    </main>
   </div>
 </template>
 
@@ -110,11 +51,29 @@ import { SCHEMES } from '../data/schemes.js';
 import { useInventoryStore } from '../store/inventoryStore.js';
 import UpdateNotice from './UpdateNotice.vue';
 
+import BoardArtwork from './BoardArtwork.vue';
+import { ArrowRight, Box, Boxes, ChevronRight, CircuitBoard, Cpu, FileCheck2, History,
+  Layers, Package, PackageCheck, TriangleAlert } from 'lucide-vue-next';
+
+defineProps({ scheme: String, board: Object, total: Number });
 defineEmits(['navigate']);
 
 const { state, totalKinds, totalPieces, lowStockCount, completedBoardsCount } = useInventoryStore();
 const schemeCount = SCHEMES.length;
 const recentLogs = computed(() => state.logs.slice(0, 5));
+
+const metrics = computed(() => [
+  { name: '可用方案', value: schemeCount, unit: '套', icon: Layers },
+  { name: '已完工', value: completedBoardsCount.value, unit: '块', icon: PackageCheck },
+  { name: '器件种类', value: totalKinds.value, unit: '种', icon: Boxes },
+  { name: '库存总量', value: totalPieces.value, unit: '个', icon: Package },
+  { name: '低库存', value: lowStockCount.value, unit: '种', icon: TriangleAlert, warn: lowStockCount.value > 0 },
+]);
+const entries = [
+  { page: 'inventory', title: '元器件库存管理', description: '订单入库、库存调整与流水', icon: Boxes },
+  { page: 'bom-check', title: '新板 BOM 核对', description: '核对库存并导出增购清单', icon: FileCheck2 },
+  { page: 'flash', title: '芯片程序烧录', description: '查看接线演示与烧录程序', icon: Cpu },
+];
 
 function logTypeLabel(type) {
   const map = {
@@ -139,281 +98,75 @@ function formatTime(iso) {
 </script>
 
 <style scoped>
-.home-shell {
-  width: 100vw;
-  height: 100vh;
-  overflow-y: auto;
-  background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.12), transparent 45%),
-    radial-gradient(circle at bottom left, rgba(34, 197, 94, 0.08), transparent 40%),
-    var(--bg-dark);
-  display: flex;
-  justify-content: center;
-  padding: 44px 28px;
+.home-shell { height:100vh; overflow:auto; background:var(--bg-dark); }
+.workspace {
+  width:min(1120px, 92%); margin:auto; min-height:100%;
+  padding:clamp(20px,4vh,44px) 0 16px;
+  display:flex; flex-direction:column; gap:clamp(14px,2.2vh,24px);
 }
-
-.home-container {
-  width: 100%;
-  max-width: 1040px;
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
+header, .logo, .tile, .metrics span, .eyebrow, .launch, nav button, h2 {
+  display:flex; align-items:center; gap:10px;
 }
-
-.home-header {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.logo,.tile { justify-content:center; border-radius:11px; flex:none; width:42px; height:42px; }
+.logo,.launch { background:#65d7fb; color:#082033; }
+h1 { font-size:22px; letter-spacing:.02em; }
+.crumb { margin-left:8px; border-left:1px solid var(--border); padding-left:18px; font-size:14px; }
+.metrics, nav button, .recent, .feature {
+  background:var(--bg-panel); border:1px solid var(--border); border-radius:16px;
 }
-
-.brand-pill {
-  align-self: flex-start;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--accent);
-  background: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.3);
-  padding: 4px 12px;
-  border-radius: 99px;
+.metrics, nav, .log-row { display:grid; align-items:center; }
+.metrics { grid-template-columns:repeat(5,1fr); padding:18px 0; }
+.metrics div { padding-left:clamp(18px,2vw,32px); }
+.metrics div+div { border-left:1px solid var(--border); }
+.metrics, .crumb, nav button, .log-row, .recent p { color:var(--text-secondary); font-size:13px; }
+.metrics span { gap:7px; margin-bottom:5px; }
+strong { color:var(--text-primary); font-weight:600; }
+.metrics strong { font-size:26px; margin-right:7px; line-height:1.1; }
+.warn, .warn strong { color:var(--warning); }
+button { cursor:pointer; text-align:left; transition:background-color .16s,border-color .16s; }
+.feature {
+  position:relative; overflow:hidden; isolation:isolate; padding:clamp(22px,3.5vh,36px) 3%;
+  background:#0f2335; border-color:#24506a;
 }
-
-.home-title {
-  font-size: 30px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--text-primary);
+.feature::before {
+  content:''; position:absolute; inset:0; z-index:-2;
+  background:radial-gradient(#35708a 1px,transparent 1px) center/17px 17px;
+  mask-image:linear-gradient(90deg,transparent 25%,#0009);
 }
-
-.home-subtitle {
-  font-size: 14px;
-  color: var(--text-secondary);
+.art { position:absolute; right:1%; top:3%; width:48%; height:94%; z-index:-1; }
+.eyebrow { color:#81dffd; font-weight:600; font-size:14px; gap:7px; }
+.feature strong { display:block; font-size:clamp(26px,2.4vw,34px); margin:10px 0 4px; }
+.summary { display:block; max-width:52%; font-size:14px; color:#bbcfde; }
+.launch { margin-top:22px; border-radius:9px; padding:0 18px; width:fit-content; height:40px; font-size:14px; font-weight:650; }
+nav { grid-template-columns:repeat(3,1fr); gap:16px; }
+nav button { padding:22px 18px; gap:14px; }
+nav strong { display:block; font-size:16px; margin-bottom:5px; }
+.inventory { --tone:#54e3b1; }
+.bom-check { --tone:#b3a4ff; }
+.flash { --tone:#ffbf69; }
+.tile { color:var(--tone); background:color-mix(in srgb,var(--tone) 12%,transparent); }
+.arrow { margin-left:auto; }
+nav button:hover, .feature:hover { border-color:var(--tone,var(--accent)); background-color:#152b40; }
+.recent { padding:0 22px 6px; }
+h2 { font-size:15px; padding:16px 0; }
+.log-row,.recent p { padding:11px 0; border-top:1px solid var(--border); }
+.log-row { grid-template-columns:76px 1fr 2fr auto; gap:12px; }
+.log-row>* { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.badge { color:#82d7fc; background:#153249; font-size:12px; padding:3px 8px; border-radius:5px; justify-self:start; }
+.in,.import,.solder_restore { color:#60e2b5; background:#11362f; }
+.out,.delete,.solder_deduct { color:#ffc267; background:#392d1c; }
+footer { margin-top:auto; display:flex; justify-content:center; }
+@media (max-width:1080px) {
+  nav button { padding:18px 12px; gap:10px; }
 }
-
-.stats-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
+@media (max-width:940px) {
+  nav { grid-template-columns:1fr; }
+  .metrics { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); row-gap:18px; }
 }
-
-.stat-card {
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 16px 18px;
-}
-
-.stat-label {
-  font-size: 12px;
-  color: var(--text-secondary);
-  margin-bottom: 6px;
-}
-
-.stat-value {
-  font-size: 26px;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.stat-value span {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.stat-value.accent {
-  color: var(--accent);
-}
-
-.stat-value.warn {
-  color: var(--warning);
-}
-
-.entry-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
-}
-
-@media (max-width: 720px) {
-  .entry-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.entry-card {
-  text-align: left;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 26px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  cursor: pointer;
-  color: inherit;
-  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.entry-card:hover {
-  transform: translateY(-3px);
-}
-
-.entry-card.primary:hover {
-  border-color: rgba(56, 189, 248, 0.7);
-  box-shadow: 0 14px 36px rgba(14, 165, 233, 0.16);
-}
-
-.entry-card.secondary:hover {
-  border-color: rgba(34, 197, 94, 0.7);
-  box-shadow: 0 14px 36px rgba(34, 197, 94, 0.14);
-}
-
-.entry-card.tertiary:hover {
-  border-color: rgba(245, 158, 11, 0.7);
-  box-shadow: 0 14px 36px rgba(245, 158, 11, 0.14);
-}
-
-.entry-card.quaternary:hover {
-  border-color: rgba(168, 85, 247, 0.7);
-  box-shadow: 0 14px 36px rgba(168, 85, 247, 0.14);
-}
-
-.entry-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  background: #1a2234;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 26px;
-}
-
-.entry-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.entry-tag {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.entry-title {
-  font-size: 21px;
-  font-weight: 700;
-  color: var(--text-primary);
-}
-
-.entry-desc {
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--text-secondary);
-}
-
-.entry-cta {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--accent);
-}
-
-.entry-card.secondary .entry-cta {
-  color: #4ade80;
-}
-
-.entry-card.tertiary .entry-cta {
-  color: #fbbf24;
-}
-
-.entry-card.quaternary .entry-cta {
-  color: #c084fc;
-}
-
-.recent-logs {
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 16px 20px;
-}
-
-.logs-header {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  margin-bottom: 10px;
-}
-
-.logs-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.log-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  padding: 6px 10px;
-  background: #0f172a;
-  border-radius: 8px;
-}
-
-.log-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(56, 189, 248, 0.16);
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
-.log-badge.solder_deduct,
-.log-badge.out,
-.log-badge.delete {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
-}
-
-.log-badge.replace {
-  background: rgba(168, 85, 247, 0.16);
-  color: #c084fc;
-}
-
-.log-badge.import,
-.log-badge.add,
-.log-badge.in {
-  background: rgba(34, 197, 94, 0.16);
-  color: #4ade80;
-}
-
-.log-title {
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.log-detail {
-  flex: 1;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.log-time {
-  color: #64748b;
-  flex-shrink: 0;
-}
-
-.home-footer {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding-top: 6px;
+@media (max-width:600px) {
+  .art { display:none; }
+  .summary { max-width:100%; }
+  .log-row { grid-template-columns:68px 1fr auto; }
+  .log-row span[title] { grid-column:2/-1; grid-row:2; }
 }
 </style>

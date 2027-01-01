@@ -1,13 +1,13 @@
 <template>
   <aside class="detail-panel">
     <div v-if="!component" class="empty-state">
-      <div class="empty-icon">🔍</div>
-      <h3>点击 3D 电路板上的元器件</h3>
-      <p>即可查看对应的立创商城实物图片、完整电气参数、封装尺寸及焊接辅助信息。</p>
+      <div class="empty-icon"><Search :size="34" aria-hidden="true" /></div>
+      <h3>选择元器件</h3>
+      <p>点击电路板或左侧列表中的器件，查看实物图、封装和电气参数。</p>
       <div class="quick-tips">
-        <div class="tip-item">💡 点击左侧列表可快速定位元器件</div>
-        <div class="tip-item">✨ 支持“高亮同型号”批量找件焊接</div>
-        <div class="tip-item">✅ 可勾选“已焊接”记录焊接进度</div>
+        <div class="tip-item"><MousePointer2 :size="16" aria-hidden="true" /> 点击器件可定位并高亮同型号</div>
+        <div class="tip-item"><ScanSearch :size="16" aria-hidden="true" /> 右键点击列表项可替换器件</div>
+        <div class="tip-item"><CircleCheck :size="16" aria-hidden="true" /> 勾选已焊接会扣减库存</div>
       </div>
     </div>
 
@@ -41,7 +41,7 @@
           :class="{ soldered: isSoldered, locked: isBoardLocked }"
           @click="$emit('toggle-soldered', component.id)"
         >
-          {{ isBoardLocked ? (isSoldered ? '🔒 已完工锁定 (已焊)' : '🔒 已完工锁定') : (isSoldered ? '✅ 已完成焊接 (点击取消)' : '🔧 标记为已焊接') }}
+          {{ isBoardLocked ? (isSoldered ? '已完工锁定 (已焊)' : '已完工锁定') : (isSoldered ? '已完成焊接 (点击取消)' : '标记为已焊接') }}
         </button>
         <button
           class="btn-highlight"
@@ -57,7 +57,7 @@
         class="btn-batch-solder"
         @click="$emit('solder-same', component)"
       >
-        ⚡ 一键焊完同型号全部 {{ sameCount }} 个（批量扣库存）
+        <Zap :size="16" aria-hidden="true" /> 一键焊完同型号全部 {{ sameCount }} 个（批量扣库存）
       </button>
 
       <!-- Polarity / Orientation Alert Card -->
@@ -73,7 +73,7 @@
       <!-- LCSC Bag Sticker / Label Quick-Find Card -->
       <div v-if="component.resolvedLcscCode || lcsc" class="bag-label-card">
         <div class="bag-label-header">
-          <span class="bag-label-title">🏷️ 找货标签对照（订单 SO2612143394）</span>
+          <span class="bag-label-title"><Tag :size="16" aria-hidden="true" /> 找货标签对照（订单 SO2612143394）</span>
           <div class="bag-pills">
             <span v-if="component.orderInfo?.qty" class="bag-order-pill">袋装 {{ component.orderInfo.qty }}</span>
             <span class="bag-qty-pill">本板需 {{ sameCount }} 个</span>
@@ -220,6 +220,7 @@
 </template>
 
 <script setup>
+import { CircleCheck, Search, Zap, MousePointer2, ScanSearch, Tag } from 'lucide-vue-next';
 import { ref, computed, watch } from 'vue';
 import { getComponentPolarityInfo } from '../utils/polarityHelper.js';
 import { openExternalUrl } from '../utils/openExternal.js';
@@ -303,8 +304,8 @@ function onImgError(e) {
 
 <style scoped>
 .detail-panel {
-  width: 370px;
-  min-width: 340px;
+  width: clamp(300px, 27vw, 390px);
+  min-width: 300px;
   height: 100%;
   background: var(--bg-panel);
   border-left: 1px solid var(--border);

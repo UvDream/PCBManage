@@ -3,8 +3,8 @@
     <!-- Top Header Bar -->
     <header class="inv-topbar">
       <div class="topbar-left">
-        <button class="btn-back" @click="$emit('back')">← 返回首页</button>
-        <h1 class="topbar-title">📦 元器件库存管理</h1>
+        <button class="btn-back" @click="$emit('back')"><ArrowLeft :size="16" aria-hidden="true" /> 首页</button>
+        <h1 class="topbar-title"><Boxes :size="16" aria-hidden="true" /> 元器件库存管理</h1>
         <div class="topbar-pills">
           <span class="pill">{{ totalKinds }} 种器件</span>
           <span class="pill accent">总计 {{ totalPieces }} 个</span>
@@ -20,20 +20,20 @@
           @change="handleFileChange"
         />
         <button class="btn-primary" @click="triggerImport">
-          📥 导入立创订单 (.xls/.xlsx)
+          <Upload :size="16" aria-hidden="true" /> 导入立创订单
         </button>
         <button class="btn-secondary" @click="$emit('open-bom-check')">
-          📋 新板 BOM 核对增购
+          <ClipboardList :size="16" aria-hidden="true" /> BOM 核对
         </button>
         <button class="btn-success" @click="openAddModal()">
-          ➕ 新增单个元器件
+          <Plus :size="16" aria-hidden="true" /> 新增元器件
         </button>
         <button
           class="btn-secondary"
           :class="{ active: showLogsDrawer }"
           @click="showLogsDrawer = !showLogsDrawer"
         >
-          📋 出入库流水 ({{ state.logs.length }})
+          <History :size="16" aria-hidden="true" /> 出入库流水 ({{ state.logs.length }})
         </button>
       </div>
     </header>
@@ -51,7 +51,7 @@
           <input
             v-model="searchQuery"
             type="text"
-            class="search-input"
+            class="search-input" aria-label="搜索元器件"
             placeholder="搜索 C编号 / 型号 / 品牌 / 封装 / 规格 / 料盒位置 / 来源..."
           />
           <div class="filter-tabs">
@@ -59,6 +59,7 @@
               v-for="tab in filterTabs"
               :key="tab.key"
               class="tab-btn"
+            :aria-pressed="activeFilter === tab.key"
               :class="{ active: activeFilter === tab.key }"
               @click="activeFilter = tab.key"
             >
@@ -68,11 +69,13 @@
         </div>
 
         <div v-if="filteredItems.length === 0" class="empty-table">
-          <div class="empty-icon">📭</div>
+          <div class="empty-icon"><PackageOpen :size="36" aria-hidden="true" /></div>
           <h3>{{ state.inventory.length === 0 ? '库存暂无元器件' : '未找到匹配的元器件' }}</h3>
           <p v-if="state.inventory.length === 0">
-            点击右上角「导入立创订单 (.xls/.xlsx)」批量入库，或点击「新增单个元器件」手动添加。
+            导入立创订单批量入库，或手动添加元器件。
           </p>
+          <button v-if="!state.inventory.length" class="btn-primary" @click="triggerImport">导入立创订单</button>
+          <button v-else class="btn-secondary" @click="searchQuery = ''; activeFilter = 'all'">清除筛选</button>
         </div>
 
         <div v-else class="table-wrap">
@@ -96,7 +99,9 @@
                   selected: selectedItem?.id === item.id,
                   low: (item.quantity || 0) <= (item.minStock ?? 5),
                 }"
-                @click="selectedItem = item"
+                tabindex="0"
+                @keydown.enter.self="selectItem(item)"
+                @click="selectItem(item)"
               >
                 <td>
                   <div class="cell-comp">
@@ -109,7 +114,7 @@
                     <div v-else class="thumb-placeholder">件</div>
                     <div class="comp-meta">
                       <div class="comp-top">
-                        <span class="comp-model">{{ item.model || item.name || '-' }}</span>
+                        <span class="comp-model" :title="item.model || item.name">{{ item.model || item.name || '-' }}</span>
                         <span v-if="item.lcscCode" class="lcsc-tag">{{ item.lcscCode }}</span>
                       </div>
                       <div class="comp-brand">{{ item.brand || '-' }}</div>
@@ -128,7 +133,7 @@
                 </td>
                 <td @click.stop>
                   <div class="qty-control">
-                    <button class="qty-btn" @click="adjustStock(item.id, -1, '手动出库')">-</button>
+                    <button class="qty-btn" :aria-label="`${item.model || item.name} 出库 1 个`" @click="adjustStock(item.id, -1, '手动出库')">-</button>
                     <span
                       class="qty-num"
                       :class="{
@@ -138,7 +143,7 @@
                     >
                       {{ item.quantity }}
                     </span>
-                    <button class="qty-btn" @click="adjustStock(item.id, 1, '手动入库')">+</button>
+                    <button class="qty-btn" :aria-label="`${item.model || item.name} 入库 1 个`" @click="adjustStock(item.id, 1, '手动入库')">+</button>
                   </div>
                 </td>
                 <td @click.stop>
@@ -154,11 +159,11 @@
       </div>
 
       <!-- Right Side: Selected Component Detail & Parameters OR Logs -->
-      <aside class="inv-detail">
+      <aside v-if="selectedItem || showLogsDrawer" class="inv-detail">
         <template v-if="showLogsDrawer">
           <div class="detail-head">
-            <h3>📋 出入库流水记录</h3>
-            <button class="close-btn" @click="showLogsDrawer = false">关闭</button>
+            <h3><History :size="16" aria-hidden="true" /> 出入库流水记录</h3>
+            <button class="close-btn" aria-label="关闭" @click="showLogsDrawer = false">关闭</button>
           </div>
           <div v-if="state.logs.length === 0" class="detail-empty">暂无出入库记录</div>
           <div v-else class="log-feed">
@@ -184,7 +189,10 @@
                 {{ selectedItem.brand || '-' }} · {{ selectedItem.footprint || '-' }}
               </div>
             </div>
-            <button class="act-btn" @click="openEditModal(selectedItem)">编辑</button>
+            <div class="row-actions">
+              <button class="act-btn" @click="openEditModal(selectedItem)">编辑</button>
+              <button class="act-btn" aria-label="关闭详情" @click="selectedItem = null">关闭</button>
+            </div>
           </div>
 
           <!-- Quick Stock Adjust -->
@@ -235,7 +243,7 @@
                 style="margin-left: 8px"
                 @click="handleEnrichItem(selectedItem)"
               >
-                🔄 获取立创详情
+                <RefreshCw :size="16" aria-hidden="true" /> 获取立创详情
               </button>
             </div>
           </div>
@@ -256,15 +264,11 @@
               class="link-btn"
               @click.prevent="openExternalUrl(selectedItem.lcscUrl)"
             >
-              🔗 在立创商城查看
+              <Link2 :size="16" aria-hidden="true" /> 在立创商城查看
             </a>
           </div>
         </template>
 
-        <div v-else class="detail-empty">
-          <div class="empty-icon">🔍</div>
-          <p>点击左侧列表中的任意元器件，即可查看实物图片、完整电气参数、入库订单与快速调整库存。</p>
-        </div>
       </aside>
     </div>
 
@@ -272,12 +276,12 @@
     <div v-if="showModal" class="modal-mask" @click.self="showModal = false">
       <div class="modal-card">
         <div class="modal-header">
-          <h3>{{ form.id ? '编辑元器件信息' : '新增单个元器件' }}</h3>
-          <button class="close-btn" @click="showModal = false">✕</button>
+          <h3>{{ form.id ? '编辑元器件信息' : '新增元器件' }}</h3>
+          <button class="close-btn" aria-label="关闭" @click="showModal = false">✕</button>
         </div>
         <div class="modal-body">
           <div class="lcsc-import-box">
-            <div class="lcsc-import-title">🔗 通过立创 C 编号 / 国际站链接 / 型号 自动录入参数</div>
+            <div class="lcsc-import-title"><Link2 :size="16" aria-hidden="true" /> 通过立创 C 编号 / 国际站链接 / 型号 自动录入参数</div>
             <div class="lcsc-import-row">
               <input
                 v-model="lcscLinkInput"
@@ -371,6 +375,7 @@
 </template>
 
 <script setup>
+import { ArrowLeft, Upload, ClipboardList, Boxes, Link2, Plus, History, RefreshCw, PackageOpen } from 'lucide-vue-next';
 import { ref, computed, reactive, nextTick } from 'vue';
 import {
   useInventoryStore,
@@ -392,6 +397,10 @@ const fileInputRef = ref(null);
 const searchQuery = ref('');
 const activeFilter = ref('all');
 const selectedItem = ref(null);
+function selectItem(item) {
+  showLogsDrawer.value = false;
+  selectedItem.value = item;
+}
 const showLogsDrawer = ref(false);
 const toastMsg = ref('');
 const toastType = ref('success');
@@ -625,8 +634,9 @@ function formatTime(iso) {
 }
 
 .inv-topbar {
-  height: 60px;
-  padding: 0 18px;
+  min-height: 64px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -793,6 +803,8 @@ function formatTime(iso) {
 }
 
 .empty-table {
+  text-align: center;
+  font-size: 14px;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -808,11 +820,13 @@ function formatTime(iso) {
 }
 
 .table-wrap {
+  container-type: inline-size;
   flex: 1;
   overflow: auto;
 }
 
 .inv-table {
+  table-layout: fixed;
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
@@ -943,8 +957,8 @@ function formatTime(iso) {
 }
 
 .qty-btn {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: none;
   border-radius: 5px;
   background: #1e293b;
@@ -978,6 +992,8 @@ function formatTime(iso) {
 }
 
 .act-btn {
+  white-space: nowrap;
+  min-height: 28px;
   padding: 4px 8px;
   border-radius: 5px;
   border: 1px solid #334155;
@@ -998,7 +1014,7 @@ function formatTime(iso) {
 }
 
 .inv-detail {
-  width: 360px;
+  width: clamp(320px, 26vw, 380px);
   min-width: 320px;
   background: var(--bg-panel);
   overflow-y: auto;
@@ -1417,5 +1433,19 @@ function formatTime(iso) {
   display: grid;
   grid-template-columns: 1fr 1fr auto;
   gap: 8px;
+}
+/* Keep quantity and row actions available beside the details panel. */
+.inv-table th:first-child { width: 28%; }
+.inv-table th:nth-child(6) { width: 148px; }
+.inv-table th:last-child { width: 118px; }
+.comp-model, .comp-brand, .src-tag, .loc-tag, .fp-tag {
+  max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.lcsc-tag { flex:none; }
+.detail-head > div:first-child { min-width:0; overflow-wrap:anywhere; }
+@container (max-width: 930px) {
+  .inv-table :is(th,td):nth-child(3), .inv-table :is(th,td):nth-child(4) { display:none; }
+  .inv-table th:first-child { width:35%; }
+  .inv-table :is(th,td) { padding-inline:7px; }
 }
 </style>

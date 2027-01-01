@@ -8,16 +8,16 @@
           class="back-btn"
           @click="show3D = false"
         >
-          ← 返回上一级
+          <ArrowLeft :size="16" aria-hidden="true" /> 返回上一级
         </button>
         <button
           v-else
           class="back-btn"
           @click="$emit('back')"
         >
-          ← 首页
+          <ArrowLeft :size="16" aria-hidden="true" /> 首页
         </button>
-        <div class="header-badge">⚡ 芯片程序烧录</div>
+        <div class="header-badge"><Cpu :size="16" aria-hidden="true" /> 芯片程序烧录</div>
         <span v-if="show3D" class="header-sub">
           当前演示：{{ selectedChip.name }} · {{ selectedMode.socketName }}
         </span>
@@ -63,7 +63,7 @@
 
           <!-- Prominent 3D Installation Demo Button right below Chip & Socket Selection -->
           <button class="demo-3d-btn" @click="show3D = true">
-            <span class="demo-3d-icon">🧊</span>
+            <span class="demo-3d-icon"><Box :size="36" aria-hidden="true" /></span>
             <div class="demo-3d-text">
               <div class="demo-3d-title">安装 3D 演示</div>
               <div class="demo-3d-sub">查看 USB-TTL、烧录座背面排针与芯片 1 脚方向的 3D 实物连线</div>
@@ -76,7 +76,7 @@
         <section class="panel-card">
           <div class="section-title">USB-TTL 接线对照表（防接错核对）</div>
           <div class="warn-banner">
-            ⚠️ 接线前务必先拔掉 USB 下载器 <strong>TXD 与 RXD</strong> 之间的黄色回环跳线帽！
+            <TriangleAlert :size="16" aria-hidden="true" /> 接线前务必先拔掉 USB 下载器 <strong>TXD 与 RXD</strong> 之间的黄色回环跳线帽！
           </div>
 
           <table class="wire-table">
@@ -115,7 +115,7 @@
                     style="flex: 1; min-width: 0"
                   />
                   <button class="fc-mini-btn" @click="refreshPorts" :disabled="isFlashing" title="刷新串口列表">
-                    🔄 刷新
+                    <RefreshCw :size="16" aria-hidden="true" /> 刷新
                   </button>
                 </div>
               </div>
@@ -174,7 +174,7 @@
                   未安装 stcgal：修改复位脚选项、读取芯片选项都需要它
                 </span>
                 <button class="fc-mini-btn" @click="installStcgal" :disabled="isFlashing">
-                  ⬇️ 安装 stcgal
+                  <Download :size="16" aria-hidden="true" /> 安装 stcgal
                 </button>
               </template>
             </div>
@@ -188,14 +188,14 @@
                 @click="startTask('flash')"
                 :disabled="isFlashing || !selectedPort || !hexContent"
               >
-                ⚡ 开始烧录程序
+                <Zap :size="16" aria-hidden="true" /> 开始烧录程序
               </button>
               <button
                 class="fc-btn"
                 @click="startTask('info')"
                 :disabled="isFlashing || !selectedPort"
               >
-                🔍 检测芯片
+                <Search :size="16" aria-hidden="true" /> 检测芯片
               </button>
               <button
                 class="fc-btn"
@@ -203,21 +203,21 @@
                 :disabled="isFlashing || !selectedPort || !stcgalPath"
                 title="用 stcgal 读取复位脚等硬件选项（不烧录）"
               >
-                📋 读取芯片选项
+                <ClipboardList :size="16" aria-hidden="true" /> 读取芯片选项
               </button>
               <button
                 class="fc-btn warn"
                 @click="startTask('erase')"
                 :disabled="isFlashing || !selectedPort"
               >
-                🧹 擦除芯片
+                <Eraser :size="16" aria-hidden="true" /> 擦除芯片
               </button>
               <button
                 v-if="isFlashing"
                 class="fc-btn stop"
                 @click="cancelTask"
               >
-                ⏹ 停止
+                <Square :size="16" aria-hidden="true" /> 停止
               </button>
             </div>
 
@@ -296,6 +296,7 @@
 </template>
 
 <script setup>
+import { ArrowLeft, ClipboardList, RefreshCw, Search, Zap, Eraser, Box, TriangleAlert, Cpu, Download, Square } from 'lucide-vue-next';
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { NSelect } from 'naive-ui';
 import { invoke } from '@tauri-apps/api/core';
@@ -550,7 +551,7 @@ function onChipSelectChange() {
 }
 
 .flash-header {
-  height: 54px;
+  height: 64px;
   padding: 0 20px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
@@ -583,15 +584,7 @@ function onChipSelectChange() {
   color: var(--accent);
 }
 
-.header-badge {
-  font-size: 13px;
-  font-weight: 700;
-  color: #fbbf24;
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  padding: 4px 10px;
-  border-radius: 99px;
-}
+.header-badge { font-size: 16px; font-weight: 700; }
 
 .header-sub {
   font-size: 13px;

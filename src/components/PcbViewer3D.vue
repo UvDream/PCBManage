@@ -7,6 +7,8 @@
           v-for="c in boardColors"
           :key="c.hex"
           class="color-dot"
+          :aria-label="c.name"
+          :aria-pressed="boardColor === c.hex"
           :class="{ active: boardColor === c.hex }"
           :style="{ background: c.hex }"
           :title="c.name"
@@ -19,6 +21,7 @@
       </button>
       <button
         class="tool-btn"
+        :aria-pressed="autoFocus"
         :class="{ active: autoFocus }"
         @click="autoFocus = !autoFocus"
         title="点击元器件时自动拉近视角"
@@ -41,7 +44,7 @@
     </div>
 
     <div class="viewer-hint">
-      左键旋转 · 右键平移 · 滚轮缩放 · 点击元器件查看立创商城图片与参数
+      左键旋转 · 右键平移 · 滚轮缩放
     </div>
   </div>
 </template>
@@ -61,6 +64,7 @@ const props = defineProps({
   components: { type: Array, default: null },
   selectedId: { type: String, default: null },
   highlightedIds: { type: Array, default: () => [] },
+  verifying: Boolean,
   solderedIds: { type: Array, default: () => [] },
 });
 
@@ -86,6 +90,8 @@ let selectionRing = null;
 let highlightRingsGroup = null;
 let highlightRingGeo = null;
 let highlightRingMat = null;
+let pendingRingMat = null;
+const pendingRings = new Map();
 let pin1Marker = null;
 let boardBounds = null;
 const compGroups = new Map(); // id -> THREE.Group
@@ -107,10 +113,27 @@ function setBoardColor(hex) {
   }
 }
 
+let overview = true;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+function overviewPosition() {
+  const direction = new THREE.Vector3(0, 1, 0.64).normalize();
+  const halfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  // Fit the nearer board edge in perspective, leaving room for the toolbar.
+  const halfDepth = boardBounds.heightMm / 2;
+  const distance = halfDepth * direction.z + Math.max(
+    boardBounds.widthMm / (2 * camera.aspect * 0.9),
+    halfDepth * direction.y / 0.76
+  ) / halfFov;
+  controls.maxDistance = Math.max(180, distance * 1.6);
+  return direction.multiplyScalar(distance);
+}
+
 function resetCamera() {
   if (!camera || !controls) return;
+  overview = true;
   targetLerp = {
-    camPos: new THREE.Vector3(0, 58, 48),
+    camPos: overviewPosition(),
     target: new THREE.Vector3(0, 0, 0),
   };
 }
@@ -126,6 +149,7 @@ function getGroupCenter(grp) {
 function focusOnComponent(id) {
   const grp = compGroups.get(id);
   if (!grp || !autoFocus.value) return;
+  overview = false;
   const pos = getGroupCenter(grp);
   const isBottom = pos.y < -0.5;
   const offset = new THREE.Vector3(0, isBottom ? -20 : 20, 18);
@@ -133,6 +157,24 @@ function focusOnComponent(id) {
     camPos: pos.clone().add(offset),
     target: pos,
   };
+}
+
+// Keep small SMD parts visible at board scale. Reuse rings across hover updates.
+function updatePendingRing(id, grp, pending) {
+  let ring = pendingRings.get(id);
+  if (!ring && pending && highlightRingGeo) {
+    const box = new THREE.Box3().setFromObject(grp);
+    if (box.isEmpty()) return;
+    const pos = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const radius = Math.max(1.65, Math.hypot(size.x, size.z) * 0.56);
+    ring = new THREE.Mesh(highlightRingGeo, pendingRingMat);
+    ring.position.set(pos.x, pos.y < -0.5 ? -1.74 : 0.14, pos.z);
+    ring.scale.set(radius, 1, radius);
+    pendingRings.set(id, ring);
+    scene.add(ring);
+  }
+  if (ring) ring.visible = pending;
 }
 
 function updateVisualStates() {
@@ -143,7 +185,9 @@ function updateVisualStates() {
     const isSelected = id === props.selectedId;
     const isHighlighted = highlightSet.has(id);
     const isSoldered = solderedSet.has(id);
+    const pending = props.verifying && !isSoldered;
     const isHovered = hoveredComp.value?.id === id;
+    updatePendingRing(id, grp, pending && !isSelected);
 
     grp.traverse((child) => {
       if (!child.isMesh || !child.material) return;
@@ -151,6 +195,7 @@ function updateVisualStates() {
       mats.forEach((m) => {
         if (!origMaterials.has(m.uuid)) {
           origMaterials.set(m.uuid, {
+            color: m.color?.clone(),
             emissive: m.emissive ? m.emissive.clone() : new THREE.Color(0x000000),
             emissiveIntensity: m.emissiveIntensity ?? 1,
             opacity: m.opacity ?? 1,
@@ -158,8 +203,15 @@ function updateVisualStates() {
           });
         }
         const orig = origMaterials.get(m.uuid);
+        if (orig.color) {
+          if (pending) m.color.set('#e01934');
+          else m.color.copy(orig.color);
+        }
         if (m.emissive) {
-          if (isSelected) {
+          if (pending) {
+            m.emissive.set('#ff1936');
+            m.emissiveIntensity = isHovered ? 0.95 : 0.62;
+          } else if (isSelected) {
             m.emissive.set('#0ea5e9');
             m.emissiveIntensity = 0.65;
           } else if (isHighlighted) {
@@ -260,7 +312,10 @@ function initScene() {
   controls.dampingFactor = 0.08;
   controls.maxPolarAngle = Math.PI;
   controls.minDistance = 8;
-  controls.maxDistance = 180;
+  controls.addEventListener('start', () => {
+    overview = false;
+    targetLerp = null;
+  });
 
   // Lighting
   scene.add(new THREE.AmbientLight('#ffffff', 0.72));
@@ -292,6 +347,7 @@ function initScene() {
   // Build PCB
   const bounds = computeBoardBounds(props.pcbData.polys);
   boardBounds = bounds;
+  camera.position.copy(overviewPosition());
   const { group: boardGroup, boardMat, traceTopMat } = buildBoardGroup(props.pcbData, bounds, boardColor.value);
   boardMatRef = boardMat;
   traceMatRef = traceTopMat;
@@ -416,6 +472,7 @@ function initScene() {
     transparent: true,
     opacity: 0.92,
   });
+  pendingRingMat = new THREE.MeshBasicMaterial({ color: '#ff415c', side: THREE.DoubleSide });
   highlightRingsGroup = new THREE.Group();
   scene.add(highlightRingsGroup);
 
@@ -445,13 +502,14 @@ function initScene() {
     const t = clock.getElapsedTime();
 
     if (selectionRing && selectionRing.visible) {
-      const s = 1 + Math.sin(t * 5) * 0.12;
+      const s = reducedMotion.matches ? 1 : 1 + Math.sin(t * 5) * 0.12;
       selectionRing.scale.set(s, 1, s);
     }
 
     if (targetLerp) {
-      camera.position.lerp(targetLerp.camPos, 0.12);
-      controls.target.lerp(targetLerp.target, 0.12);
+      const amount = reducedMotion.matches ? 1 : 0.12;
+      camera.position.lerp(targetLerp.camPos, amount);
+      controls.target.lerp(targetLerp.target, amount);
       if (camera.position.distanceTo(targetLerp.camPos) < 0.15) {
         targetLerp = null;
       }
@@ -509,8 +567,10 @@ function onResize() {
   if (!el || !renderer || !camera) return;
   const w = el.clientWidth;
   const h = el.clientHeight;
+  if (!w || !h) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  if (overview) resetCamera();
   renderer.setSize(w, h);
 }
 
@@ -525,6 +585,11 @@ watch(() => props.components, (list) => {
     if (compMap.has(c.id)) compMap.set(c.id, c);
   }
   if (hoveredComp.value) hoveredComp.value = compMap.get(hoveredComp.value.id) || null;
+  updateVisualStates();
+});
+
+watch(() => props.verifying, (active) => {
+  if (active) resetCamera();
   updateVisualStates();
 });
 
@@ -545,6 +610,8 @@ onBeforeUnmount(() => {
     renderer.domElement.removeEventListener('pointerup', onPointerUp);
   }
   highlightRingsGroup?.clear();
+  pendingRings.clear();
+  pendingRingMat?.dispose();
   highlightRingGeo?.dispose();
   highlightRingMat?.dispose();
   controls?.dispose();
@@ -562,6 +629,9 @@ onBeforeUnmount(() => {
 }
 
 .viewer-toolbar {
+  flex-wrap:wrap;
+  max-width:calc(100% - 28px);
+  white-space:nowrap;
   position: absolute;
   top: 14px;
   left: 14px;
@@ -589,8 +659,8 @@ onBeforeUnmount(() => {
 }
 
 .color-dot {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.25);
   cursor: pointer;
@@ -669,6 +739,7 @@ onBeforeUnmount(() => {
 }
 
 .viewer-hint {
+  white-space: nowrap;
   position: absolute;
   bottom: 14px;
   left: 50%;
@@ -682,5 +753,9 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--text-secondary);
   pointer-events: none;
+}
+@media (max-width: 1160px) {
+  .toolbar-label, .toolbar-divider { display:none; }
+  .viewer-toolbar { padding:6px; gap:6px; }
 }
 </style>

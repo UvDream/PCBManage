@@ -1,6 +1,7 @@
 <template>
   <n-config-provider :theme="darkTheme" :theme-overrides="naiveThemeOverrides">
-  <HomeView v-if="currentPage === 'home'" @navigate="bomReturnPage = 'home'; currentPage = $event" />
+  <HomeView v-if="currentPage === 'home'"
+    :scheme="activeScheme.name" :board="activeBoard" :total="components.length" @navigate="bomReturnPage = 'home'; currentPage = $event" />
 
   <InventoryView
     v-else-if="currentPage === 'inventory'"
@@ -17,7 +18,16 @@
     <aside class="sidebar">
       <div class="sidebar-header">
         <div class="header-nav-row">
-          <button class="back-home-btn" @click="currentPage = 'home'">← 首页</button>
+          <div class="header-nav-left">
+            <button class="back-home-btn" @click="currentPage = 'home'"><ArrowLeft :size="16" aria-hidden="true" /> 首页</button>
+            <button
+              class="back-home-btn export-bom-btn"
+              :title="readiness.ready ? '当前库存齐套，无需额外购买' : `导出焊接当前板卡除库存外还需购买的 ${readiness.missingCount} 种 BOM Excel`"
+              @click="handleExportMissingBom"
+            >
+              <Download :size="16" aria-hidden="true" /> 导出 BOM
+            </button>
+          </div>
           <div class="project-badge">3D 安装演示</div>
         </div>
         <div class="scheme-select-wrap">
@@ -31,14 +41,16 @@
         <div class="board-session-wrap">
           <div class="board-top-row">
             <label class="scheme-label">当前板卡</label>
-            <span
+            <button
+              :disabled="readiness.ready"
+              :aria-pressed="activeFilter === 'missing'"
               class="readiness-pill"
               :class="{ ready: readiness.ready, warn: !readiness.ready, active: activeFilter === 'missing' }"
               :title="readinessTooltip"
               @click="toggleMissingFilter"
             >
               {{ readiness.ready ? '齐套' : `缺 ${readiness.missingCount} 种` }}
-            </span>
+            </button>
           </div>
           <div class="board-select-row">
             <n-select
@@ -71,6 +83,16 @@
             <span>焊接进度</span>
             <span>{{ solderedIds.length }} / {{ components.length }}</span>
           </div>
+          <button
+            class="verify-btn"
+            :aria-pressed="verifying"
+            title="按当前板卡的焊接记录，在 3D 板和列表中标红未焊器件"
+            @click="toggleVerification"
+          >
+            <ScanSearch :size="16" aria-hidden="true" />
+            {{ verifying ? '退出核验' : '核验未焊' }}
+            <span aria-live="polite">{{ pendingCount ? '未焊 ' + pendingCount + ' 个' : '全部已焊' }}</span>
+          </button>
           <div class="progress-bar">
             <div class="progress-fill" :style="{ width: progressPct + '%' }" />
           </div>
@@ -81,7 +103,7 @@
         <input
           v-model="searchQuery"
           type="text"
-          class="search-input"
+          class="search-input" aria-label="搜索元器件"
           placeholder="搜索位号 / 型号 / 封装 / C编号..."
         />
         <div class="filter-tabs">
@@ -89,6 +111,7 @@
             v-for="tab in filterTabs"
             :key="tab.key"
             class="tab-btn"
+            :aria-pressed="activeFilter === tab.key"
             :class="{ active: activeFilter === tab.key }"
             @click="activeFilter = tab.key"
           >
@@ -97,7 +120,8 @@
         </div>
       </div>
 
-      <div class="comp-list">
+      <div class="comp-list" ref="componentList">
+        <p v-if="!filteredComponents.length" class="no-results">{{ verifying && !pendingCount && activeFilter === 'todo' ? '按当前记录，所有元器件均已焊接' : '没有符合条件的元器件' }}</p>
         <div
           v-for="comp in filteredComponents"
           :key="comp.id"
@@ -107,7 +131,8 @@
             selected: selectedComp?.id === comp.id,
             highlighted: highlightedIds.includes(comp.id),
             soldered: solderedSet.has(comp.id),
-            missing: Boolean(getCompMissingInfo(comp)),
+            pending: verifying && !solderedSet.has(comp.id),
+            missing: !verifying && Boolean(getCompMissingInfo(comp)),
           }"
           @click="selectComponent(comp)"
           @contextmenu.prevent="openContextMenu($event, comp)"
@@ -116,11 +141,16 @@
             class="check-circle"
             :class="{ checked: solderedSet.has(comp.id) }"
             @click.stop="toggleSoldered(comp.id)"
+            :aria-pressed="solderedSet.has(comp.id)"
+            :aria-label="`标记 ${comp.designator || comp.name} 已焊接`"
             title="标记已焊接"
           >
             <span v-if="solderedSet.has(comp.id)">✓</span>
           </button>
-          <div class="item-info">
+          <div class="item-info" tabindex="0" role="button"
+            :aria-pressed="selectedComp?.id === comp.id"
+            @keydown.enter.prevent="selectComponent(comp)"
+            @keydown.space.prevent="selectComponent(comp)">
             <div class="item-top">
               <span class="item-des">{{ comp.designator || comp.name }}</span>
               <span
@@ -149,7 +179,7 @@
               <span v-if="comp.resolvedLcscCode" class="item-lcsc">{{ comp.resolvedLcscCode }}</span>
             </div>
             <div class="item-sub">
-              {{ comp.name || '-' }} · {{ comp.footprint }}
+              <b v-if="verifying && !solderedSet.has(comp.id)">未焊 · </b>{{ comp.name || '-' }} · {{ comp.footprint }}
             </div>
           </div>
         </div>
@@ -166,6 +196,7 @@
         :selected-id="selectedComp?.id || null"
         :highlighted-ids="highlightedIds"
         :soldered-ids="solderedIds"
+        :verifying="verifying"
         @select="selectComponent"
       />
       <div v-if="solderToast" class="solder-toast">{{ solderToast }}</div>
@@ -193,7 +224,7 @@
       @contextmenu.prevent
     >
       <div class="ctx-title">{{ ctxMenu.comp.designator || ctxMenu.comp.name }} · {{ ctxMenu.comp.resolvedLcscCode || '无编号' }}</div>
-      <button class="ctx-item" @click="openReplaceDialog(ctxMenu.comp)">🔁 替换元器件…</button>
+      <button class="ctx-item" @click="openReplaceDialog(ctxMenu.comp)"><Repeat2 :size="16" aria-hidden="true" /> 替换元器件…</button>
       <button
         v-if="ctxMenu.comp.replacedFrom !== undefined"
         class="ctx-item"
@@ -208,7 +239,7 @@
       <div class="dlg">
         <div class="dlg-head">
           <span>替换元器件</span>
-          <button class="dlg-close" @click="closeReplaceDialog">✕</button>
+          <button class="dlg-close" aria-label="关闭" @click="closeReplaceDialog">✕</button>
         </div>
         <div class="dlg-body">
           <div class="dlg-cur">
@@ -220,7 +251,7 @@
             <input
               ref="replaceInputRef"
               v-model="replaceDlg.code"
-              class="search-input"
+              class="search-input" aria-label="搜索元器件"
               placeholder="输入新的立创编号，例如 C10212"
               @keydown.enter="replaceDlg.detail ? confirmReplace() : queryReplaceCode()"
             />
@@ -254,6 +285,7 @@
 </template>
 
 <script setup>
+import { ArrowLeft, Download, Repeat2, ScanSearch } from 'lucide-vue-next';
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { NConfigProvider, NSelect, darkTheme } from 'naive-ui';
 import { SCHEMES } from './data/schemes.js';
@@ -279,6 +311,7 @@ import {
   lookupLcscDetail,
 } from './store/inventoryStore.js';
 import { getComponentPolarityInfo } from './utils/polarityHelper.js';
+import { exportPurchaseBomExcel } from './utils/bomChecker.js';
 
 const currentPage = ref('home');
 const bomReturnPage = ref('home');
@@ -352,7 +385,7 @@ const schemeBoards = computed(() => getBoardsForScheme(activeSchemeId.value));
 const schemeOptions = computed(() => SCHEMES.map((s) => ({ label: s.name, value: s.id })));
 const boardOptions = computed(() =>
   schemeBoards.value.map((b) => ({
-    label: `${b.label} · ${b.status === 'completed' ? '已完工 ✅' : `焊接中 ${b.solderedIds.length}/${components.value.length}`}`,
+    label: `${b.label} · ${b.status === 'completed' ? '已完工' : `焊接中 ${b.solderedIds.length}/${components.value.length}`}`,
     value: b.id,
   }))
 );
@@ -417,6 +450,83 @@ function toggleMissingFilter() {
   activeFilter.value = activeFilter.value === 'missing' ? 'all' : 'missing';
 }
 
+async function handleExportMissingBom() {
+  if (readiness.value.ready) {
+    showSolderToast('✅ 当前库存齐套，焊接该板无需额外购买元器件');
+    return;
+  }
+
+  const groupMap = new Map();
+  for (const comp of components.value) {
+    const matchedItem = findInventoryItemForComponent(comp);
+    const key = matchedItem ? matchedItem.id : (comp.resolvedLcscCode || `${comp.name}_${comp.footprint}`);
+    if (!groupMap.has(key)) {
+      const spec =
+        matchedItem?.name ||
+        comp.lcscDetail?.productNameEn ||
+        comp.other?.Description ||
+        '';
+      groupMap.set(key, {
+        lcscCode: comp.resolvedLcscCode || matchedItem?.lcscCode || '',
+        model: matchedItem?.model || comp.lcscDetail?.productModel || comp.manufacturerId || comp.name || '',
+        brand: matchedItem?.brand || comp.lcscDetail?.brandName || comp.manufacturer || '',
+        footprint: comp.footprint || matchedItem?.footprint || '',
+        spec,
+        matchedItem,
+        designators: [],
+        qtyPerBoard: 0,
+      });
+    }
+    const entry = groupMap.get(key);
+    entry.qtyPerBoard += 1;
+    if (comp.designator) {
+      entry.designators.push(comp.designator);
+    }
+  }
+
+  const rows = Array.from(groupMap.values()).map((entry, idx) => {
+    const totalNeed = entry.qtyPerBoard;
+    const currentStock = entry.matchedItem ? Math.max(0, Number(entry.matchedItem.quantity) || 0) : 0;
+    const remainingAfter = currentStock - totalNeed;
+    const shortage = Math.max(0, totalNeed - currentStock);
+    const needsPurchase = !entry.matchedItem || shortage > 0;
+    const reason = !entry.matchedItem
+      ? '库存无此料'
+      : shortage > 0
+        ? `库存不足（缺 ${shortage} 个）`
+        : '库存充足';
+
+    return {
+      index: idx + 1,
+      lcscCode: entry.lcscCode,
+      model: entry.model,
+      brand: entry.brand,
+      footprint: entry.footprint,
+      spec: entry.spec,
+      designator: entry.designators.join(', '),
+      qtyPerBoard: entry.qtyPerBoard,
+      totalNeed,
+      matchedItem: entry.matchedItem,
+      currentStock,
+      remainingAfter,
+      needsPurchase,
+      reason,
+      suggestedPurchaseQty: shortage,
+      purchaseQty: shortage,
+    };
+  });
+
+  try {
+    const saved = await exportPurchaseBomExcel(rows, {
+      fileName: `${activeScheme.value.name}_需购BOM`,
+    });
+    if (!saved) return;
+    showSolderToast(`📥 已导出需购买 BOM：${saved}`);
+  } catch (err) {
+    showSolderToast(`导出失败：${err?.message || err}`);
+  }
+}
+
 const readinessTooltip = computed(() => {
   if (readiness.value.ready) return '当前库存足够焊接一整块该方案电路板';
   return (
@@ -451,6 +561,35 @@ watch(activeBoardId, () => {
 });
 
 const solderedSet = computed(() => new Set(solderedIds.value));
+
+const componentList = ref(null);
+const pendingCount = computed(() =>
+  components.value.filter(c => !solderedSet.value.has(c.id)).length
+);
+const previousFilters = ref(null);
+const verifying = computed(() => previousFilters.value !== null);
+
+function toggleVerification() {
+  if (verifying.value) {
+    searchQuery.value = previousFilters.value.query;
+    activeFilter.value = previousFilters.value.filter;
+    previousFilters.value = null;
+  } else {
+    previousFilters.value = { query: searchQuery.value, filter: activeFilter.value };
+    searchQuery.value = '';
+    activeFilter.value = 'todo';
+    selectComponent(null);
+  }
+  nextTick(() => componentList.value?.scrollTo(0, 0));
+}
+
+watch([activeSchemeId, activeBoardId, currentPage], () => {
+  if (verifying.value) {
+    previousFilters.value = null;
+    activeFilter.value = 'all';
+    searchQuery.value = '';
+  }
+});
 
 const progressPct = computed(() => {
   if (!components.value.length) return 0;
@@ -525,7 +664,7 @@ function selectComponent(comp) {
   scrollSelectedCompIntoView(comp);
   const key = getGroupKey(comp);
   const sameIds = components.value.filter((c) => getGroupKey(c) === key).map((c) => c.id);
-  highlightedIds.value = sameIds.length > 1 ? sameIds : [];
+  highlightedIds.value = !verifying.value && sameIds.length > 1 ? sameIds : [];
 }
 
 // ---------- 右键菜单 & 替换 ----------
@@ -699,7 +838,8 @@ function toggleHighlightSame(comp) {
 }
 
 .sidebar {
-  width: 285px;
+  flex-shrink: 0;
+  width: clamp(292px, 24vw, 344px);
   min-width: 260px;
   height: 100%;
   background: var(--bg-panel);
@@ -717,7 +857,14 @@ function toggleHighlightSame(comp) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   margin-bottom: 8px;
+}
+
+.header-nav-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .back-home-btn {
@@ -728,6 +875,19 @@ function toggleHighlightSame(comp) {
   color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.export-bom-btn {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.export-bom-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: var(--accent);
+  color: #e0f2fe;
 }
 
 .back-home-btn:hover {
@@ -790,7 +950,9 @@ function toggleHighlightSame(comp) {
 }
 
 .readiness-pill {
-  font-size: 10px;
+  border: 0;
+  min-height: 24px;
+  font-size: 12px;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 4px;
@@ -867,6 +1029,34 @@ function toggleHighlightSame(comp) {
   color: var(--text-secondary);
 }
 
+.verify-btn {
+  order: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+  padding: 7px 10px;
+  border: 1px solid #455773;
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+.verify-btn span { margin-left: auto; font-size: 12px; color: var(--text-secondary); }
+.verify-btn:hover { border-color: var(--accent); }
+.verify-btn[aria-pressed="true"] { background: #451e2c; border-color: #f87171; }
+.verify-btn[aria-pressed="true"] span { color: #ffb0b0; }
+.comp-item.pending {
+  background: #391e2b;
+  border-color: #903649;
+  border-left: 3px solid #ff6275;
+}
+.comp-item.pending:hover { background: #502536; }
+.comp-item.pending .item-des, .comp-item.pending b { color: #ffabb4; }
+.comp-item.pending .check-circle { border-color: #ff7888; }
+.comp-item.pending.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+
 .progress-bar {
   height: 6px;
   background: #1e293b;
@@ -909,7 +1099,8 @@ function toggleHighlightSame(comp) {
 }
 
 .tab-btn {
-  flex: 1;
+  white-space: nowrap;
+  flex: 1 0 auto;
   padding: 5px 4px;
   font-size: 11px;
   border-radius: 6px;
@@ -961,12 +1152,12 @@ function toggleHighlightSame(comp) {
   background: rgba(245, 158, 11, 0.1);
 }
 
-.comp-item.missing {
+.comp-item.missing:not(.selected):not(.highlighted) {
   border-left: 2.5px solid #f59e0b;
   background: rgba(245, 158, 11, 0.06);
 }
 
-.comp-item.missing:hover {
+.comp-item.missing:not(.selected):not(.highlighted):hover {
   background: rgba(245, 158, 11, 0.12);
 }
 
@@ -977,8 +1168,8 @@ function toggleHighlightSame(comp) {
 }
 
 .check-circle {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 1.5px solid #475569;
   background: transparent;
@@ -1257,4 +1448,8 @@ function toggleHighlightSame(comp) {
   gap: 8px;
   padding: 10px 16px 14px;
 }
+.no-results { padding: 24px 0; text-align:center; font-size:13px; color:var(--text-secondary); }
+.header-nav-left button, .board-mini-btn, .tab-btn { font-size:12px; min-height:30px; }
+.item-info { border-radius:4px; }
+.comp-item.selected { box-shadow:inset 3px 0 var(--accent); }
 </style>
